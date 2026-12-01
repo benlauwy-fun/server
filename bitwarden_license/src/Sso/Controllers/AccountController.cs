@@ -1088,7 +1088,7 @@ public class AccountController : Controller
 
         var email = filteredClaims.GetFirstMatch(additionalClaimTypes.ToArray()) ??
                     filteredClaims.GetFirstMatch(JwtClaimTypes.Email, ClaimTypes.Email,
-                        Saml2ClaimTypes.Email, "mail", "emailaddress");
+                        Saml2ClaimTypes.Email, "mail", "emailaddress", "email_address", "e-mail");
         if (!string.IsNullOrWhiteSpace(email))
         {
             return email;
