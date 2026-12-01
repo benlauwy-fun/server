@@ -1853,6 +1853,32 @@ public class OrganizationUserRepositoryTests
     }
 
     [Theory, DatabaseData]
+    public async Task ClearKeyOfRevokedById_LegacyRevokedUserWithoutPriorStatus_RestoresToAccepted(
+        IUserRepository userRepository,
+        IOrganizationRepository organizationRepository,
+        IOrganizationUserRepository organizationUserRepository,
+        Database database,
+        IServiceProvider serviceProvider)
+    {
+        var user = await userRepository.CreateTestUserAsync();
+        var org = await organizationRepository.CreateTestOrganizationAsync();
+        var orgUser = await organizationUserRepository.CreateRevokedTestOrganizationUserAsync(org, user);
+        orgUser.Key = "old-org-key";
+        orgUser.StatusNew = null;
+        await organizationUserRepository.ReplaceAsync(orgUser);
+
+        var action = organizationUserRepository.ClearKeyOfRevokedById(orgUser.Id, DateTime.UtcNow);
+        await DatabaseTransactionActionTestHelper.ExecuteAsync(database, action, serviceProvider);
+
+        var updatedOrgUser = await organizationUserRepository.GetByIdAsync(orgUser.Id);
+        Assert.NotNull(updatedOrgUser);
+        Assert.Equal(OrganizationUserStatusType.Revoked, updatedOrgUser.Status);
+        Assert.Null(updatedOrgUser.Key);
+        Assert.Equal(OrganizationUserStatusTypeNew.Accepted, updatedOrgUser.StatusNew);
+        Assert.Equal(OrganizationUserStatusType.Accepted, updatedOrgUser.GetPriorActiveOrganizationUserStatusType());
+    }
+
+    [Theory, DatabaseData]
     public async Task ClearKeyOfRevokedById_ConfirmedUser_NoChange(
         IUserRepository userRepository,
         IOrganizationRepository organizationRepository,
