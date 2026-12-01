@@ -101,6 +101,29 @@ public class GovernedCollectionDeleteTests(ApiApplicationFactory factory)
         Assert.Null(await Factory.GetService<ICollectionRepository>().GetByIdAsync(_plain.Id));
     }
 
+    [Fact]
+    public async Task PublicApiDelete_GovernedCollection_IsRefused()
+    {
+        await LoginHelper.LoginWithOrganizationApiKeyAsync(Organization.Id);
+
+        var response = await Client.DeleteAsync($"public/collections/{_gating.Id}");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("access rule", await response.Content.ReadAsStringAsync());
+        Assert.NotNull(await Factory.GetService<ICollectionRepository>().GetByIdAsync(_gating.Id));
+    }
+
+    [Fact]
+    public async Task PublicApiDelete_PlainCollection_Succeeds()
+    {
+        await LoginHelper.LoginWithOrganizationApiKeyAsync(Organization.Id);
+
+        var response = await Client.DeleteAsync($"public/collections/{_plain.Id}");
+
+        response.EnsureSuccessStatusCode();
+        Assert.Null(await Factory.GetService<ICollectionRepository>().GetByIdAsync(_plain.Id));
+    }
+
     private async Task LoginAsCollectionDeleterAsync()
     {
         var (email, _) = await OrganizationTestHelpers.CreateNewUserWithAccountAsync(Factory, Organization.Id,
