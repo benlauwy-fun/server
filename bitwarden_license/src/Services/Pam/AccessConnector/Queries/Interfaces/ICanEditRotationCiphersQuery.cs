@@ -4,7 +4,8 @@ public interface ICanEditRotationCiphersQuery
 {
     /// <summary>
     /// Whether the current user can edit, and view the password of, every listed cipher in the organization. Rotation
-    /// replaces the password and hands the cipher to an access connector, so managing it takes both.
+    /// replaces the password and hands the cipher to an access connector, so managing it takes both, plus an active
+    /// lease on any cipher credential leasing gates for the user.
     /// </summary>
     Task<bool> CanEditAllAsync(Guid organizationId, IEnumerable<Guid> cipherIds);
 }

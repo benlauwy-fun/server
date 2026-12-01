@@ -1,14 +1,19 @@
 ﻿using Bit.Core.AdminConsole.AbilitiesCache;
 using Bit.Core.Context;
 using Bit.Core.Enums;
+using Bit.Core.Exceptions;
 using Bit.Core.Models.Data;
 using Bit.Core.Models.Data.Organizations;
+using Bit.Core.Pam.Services;
+using Bit.Core.Vault.Entities;
 using Bit.Core.Vault.Models.Data;
 using Bit.Core.Vault.Queries;
+using Bit.Core.Vault.Repositories;
 using Bit.Services.Pam.AccessConnector.Queries;
 using Bit.Test.Common.AutoFixture;
 using Bit.Test.Common.AutoFixture.Attributes;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using Xunit;
 
 namespace Bit.Services.Pam.Test.AccessConnector.Queries;
@@ -28,13 +33,39 @@ public class CanEditRotationCiphersQueryTests
 
     [Theory, BitAutoData]
     public async Task CanEditAllAsync_EveryCipherEditableWithPassword_ReturnsTrue(
-        Guid organizationId, Guid firstId, Guid secondId, SutProvider<CanEditRotationCiphersQuery> sutProvider)
+        Guid organizationId, Guid userId, Guid firstId, Guid secondId,
+        SutProvider<CanEditRotationCiphersQuery> sutProvider)
     {
+        sutProvider.GetDependency<ICurrentContext>().UserId.Returns(userId);
         SetPermissions(sutProvider, organizationId,
             Permission(firstId, edit: true, viewPassword: true),
             Permission(secondId, edit: true, viewPassword: true));
+        var first = SetCipher(sutProvider, organizationId, firstId);
+        var second = SetCipher(sutProvider, organizationId, secondId);
 
         Assert.True(await sutProvider.Sut.CanEditAllAsync(organizationId, [firstId, secondId]));
+
+        var gate = sutProvider.GetDependency<ICipherLeaseGate>();
+        await gate.Received(1).EnsureCanMutateAsync(userId, first);
+        await gate.Received(1).EnsureCanMutateAsync(userId, second);
+        await gate.DidNotReceiveWithAnyArgs().EnsureCanMutateAsAdminAsync(default, default!);
+    }
+
+    [Theory, BitAutoData]
+    public async Task CanEditAllAsync_MemberWithoutLeaseOnAGatedCipher_ReturnsFalse(
+        Guid organizationId, Guid userId, Guid plainId, Guid gatedId,
+        SutProvider<CanEditRotationCiphersQuery> sutProvider)
+    {
+        sutProvider.GetDependency<ICurrentContext>().UserId.Returns(userId);
+        SetPermissions(sutProvider, organizationId,
+            Permission(plainId, edit: true, viewPassword: true),
+            Permission(gatedId, edit: true, viewPassword: true));
+        SetCipher(sutProvider, organizationId, plainId);
+        var gated = SetCipher(sutProvider, organizationId, gatedId);
+        sutProvider.GetDependency<ICipherLeaseGate>().EnsureCanMutateAsync(userId, gated)
+            .ThrowsAsync(new NotFoundException());
+
+        Assert.False(await sutProvider.Sut.CanEditAllAsync(organizationId, [plainId, gatedId]));
     }
 
     [Theory]
@@ -70,11 +101,13 @@ public class CanEditRotationCiphersQueryTests
         SetMembership(sutProvider, organizationId, userId,
             new CurrentContextOrganization { Id = organizationId, Type = type });
         SetAbility(sutProvider, organizationId, enabled: true, allowAdminAccessToAllCollectionItems: true);
+        var cipher = SetCipher(sutProvider, organizationId, cipherId);
 
         Assert.True(await sutProvider.Sut.CanEditAllAsync(organizationId, [cipherId]));
 
         await sutProvider.GetDependency<IGetCipherPermissionsForUserQuery>().DidNotReceiveWithAnyArgs()
             .GetByOrganization(default);
+        await sutProvider.GetDependency<ICipherLeaseGate>().Received(1).EnsureCanMutateAsAdminAsync(userId, cipher);
     }
 
     [Theory, BitAutoData]
@@ -88,11 +121,31 @@ public class CanEditRotationCiphersQueryTests
             Permissions = new Permissions { EditAnyCollection = true },
         });
         SetAbility(sutProvider, organizationId, enabled: true, allowAdminAccessToAllCollectionItems: false);
+        var cipher = SetCipher(sutProvider, organizationId, cipherId);
 
         Assert.True(await sutProvider.Sut.CanEditAllAsync(organizationId, [cipherId]));
 
         await sutProvider.GetDependency<IGetCipherPermissionsForUserQuery>().DidNotReceiveWithAnyArgs()
             .GetByOrganization(default);
+        await sutProvider.GetDependency<ICipherLeaseGate>().Received(1).EnsureCanMutateAsAdminAsync(userId, cipher);
+    }
+
+    [Theory, BitAutoData]
+    public async Task CanEditAllAsync_CustomUserWithEditAnyCollectionWithoutLeaseOnAGatedCipher_ReturnsFalse(
+        Guid organizationId, Guid userId, Guid cipherId, SutProvider<CanEditRotationCiphersQuery> sutProvider)
+    {
+        SetMembership(sutProvider, organizationId, userId, new CurrentContextOrganization
+        {
+            Id = organizationId,
+            Type = OrganizationUserType.Custom,
+            Permissions = new Permissions { EditAnyCollection = true },
+        });
+        SetAbility(sutProvider, organizationId, enabled: true, allowAdminAccessToAllCollectionItems: false);
+        var cipher = SetCipher(sutProvider, organizationId, cipherId);
+        sutProvider.GetDependency<ICipherLeaseGate>().EnsureCanMutateAsAdminAsync(userId, cipher)
+            .ThrowsAsync(new NotFoundException());
+
+        Assert.False(await sutProvider.Sut.CanEditAllAsync(organizationId, [cipherId]));
     }
 
     [Theory]
@@ -116,6 +169,31 @@ public class CanEditRotationCiphersQueryTests
             .GetByOrganization(organizationId);
     }
 
+    [Theory]
+    [BitAutoData(true)]
+    [BitAutoData(false)]
+    public async Task CanEditAllAsync_OwnerWithACipherOutsideTheOrganization_SkipsTheLeaseGate(
+        bool deleted, Guid organizationId, Guid userId, Guid cipherId,
+        SutProvider<CanEditRotationCiphersQuery> sutProvider)
+    {
+        SetMembership(sutProvider, organizationId, userId,
+            new CurrentContextOrganization { Id = organizationId, Type = OrganizationUserType.Owner });
+        SetAbility(sutProvider, organizationId, enabled: true, allowAdminAccessToAllCollectionItems: true);
+        if (deleted)
+        {
+            sutProvider.GetDependency<ICipherRepository>().GetByIdAsync(cipherId).Returns((Cipher?)null);
+        }
+        else
+        {
+            SetCipher(sutProvider, Guid.NewGuid(), cipherId);
+        }
+
+        Assert.True(await sutProvider.Sut.CanEditAllAsync(organizationId, [cipherId]));
+
+        await sutProvider.GetDependency<ICipherLeaseGate>().DidNotReceiveWithAnyArgs()
+            .EnsureCanMutateAsAdminAsync(default, default!);
+    }
+
     private static void SetMembership(
         SutProvider<CanEditRotationCiphersQuery> sutProvider, Guid organizationId, Guid userId,
         CurrentContextOrganization organization)
@@ -136,6 +214,14 @@ public class CanEditRotationCiphersQueryTests
                 Enabled = enabled,
                 AllowAdminAccessToAllCollectionItems = allowAdminAccessToAllCollectionItems,
             });
+    }
+
+    private static Cipher SetCipher(
+        SutProvider<CanEditRotationCiphersQuery> sutProvider, Guid organizationId, Guid cipherId)
+    {
+        var cipher = new Cipher { Id = cipherId, OrganizationId = organizationId };
+        sutProvider.GetDependency<ICipherRepository>().GetByIdAsync(cipherId).Returns(cipher);
+        return cipher;
     }
 
     private static OrganizationCipherPermission Permission(Guid id, bool edit, bool viewPassword) =>

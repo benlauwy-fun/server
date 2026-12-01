@@ -77,7 +77,7 @@ public class AssignAccessConnectorToTargetCommand : IAssignAccessConnectorToTarg
         var cipherIds = configs.Where(c => c.TargetSystemId == targetSystemId).Select(c => c.CipherId);
         if (!await _canEditRotationCiphersQuery.CanEditAllAsync(organizationId, cipherIds))
         {
-            throw new BadRequestException("You need edit access to every item this target system rotates.");
+            throw new BadRequestException("You need edit access, and an active lease on any leasing-gated item, to every item this target system rotates.");
         }
 
         var now = _timeProvider.GetUtcNow().UtcDateTime;
