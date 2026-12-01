@@ -29,6 +29,15 @@ public class NewDeviceVerificationOtpStore(
         AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15)
     };
 
+    /// <summary>
+    /// Used when the issuance limit withholds a code: the record must outlive the issuance window, which ends
+    /// at most one window after this attempt, so a header-less resend still finds the device once it lifts.
+    /// </summary>
+    private static readonly DistributedCacheEntryOptions _withheldPendingDeviceCacheEntryOptions = new()
+    {
+        AbsoluteExpirationRelativeToNow = _issuanceWindow
+    };
+
     private readonly IOtpTokenProvider<DefaultOtpTokenProviderOptions> _otpTokenProvider = otpTokenProvider;
 
     // TODO: PM-43465 - Delete this, along with every other pending-device member in this file, once mobile
@@ -47,11 +56,18 @@ public class NewDeviceVerificationOtpStore(
         // has aged out of the support window.
         // Refreshed even when the issuance limit withholds a code, so a resend without the header still finds
         // the device once the limit lifts. A withheld code keeps the device that got the last code.
-        var pendingDeviceIdentifier = code == null
-            ? await _distributedCache.GetStringAsync(PendingDeviceKey(user)) ?? deviceIdentifier
-            : deviceIdentifier;
-        await _distributedCache.SetStringAsync(
-            PendingDeviceKey(user), pendingDeviceIdentifier, _pendingDeviceCacheEntryOptions);
+        if (code == null)
+        {
+            var pendingDeviceIdentifier =
+                await _distributedCache.GetStringAsync(PendingDeviceKey(user)) ?? deviceIdentifier;
+            await _distributedCache.SetStringAsync(
+                PendingDeviceKey(user), pendingDeviceIdentifier, _withheldPendingDeviceCacheEntryOptions);
+        }
+        else
+        {
+            await _distributedCache.SetStringAsync(
+                PendingDeviceKey(user), deviceIdentifier, _pendingDeviceCacheEntryOptions);
+        }
 
         return code;
     }

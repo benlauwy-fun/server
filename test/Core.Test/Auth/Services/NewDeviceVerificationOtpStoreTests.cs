@@ -230,7 +230,7 @@ public class NewDeviceVerificationOtpStoreTests
             .SetAsync(
                 pendingDeviceKey,
                 Arg.Is<byte[]>(bytes => Encoding.UTF8.GetString(bytes) == deviceIdentifier),
-                Arg.Any<DistributedCacheEntryOptions>(),
+                Arg.Is<DistributedCacheEntryOptions>(o => o.AbsoluteExpirationRelativeToNow == TimeSpan.FromHours(1)),
                 Arg.Any<CancellationToken>());
     }
 
