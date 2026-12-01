@@ -45,10 +45,13 @@ public class NewDeviceVerificationOtpStore(
         // TODO: PM-43465 - Delete this write, along with every other pending-device member in this file,
         // once mobile sends the Device-Identifier header on the resend request (PM-43467) and that release
         // has aged out of the support window.
-        // Written even when the issuance limit withholds a code, so a resend without the header still finds
-        // the device once the limit lifts.
+        // Refreshed even when the issuance limit withholds a code, so a resend without the header still finds
+        // the device once the limit lifts. A withheld code keeps the device that got the last code.
+        var pendingDeviceIdentifier = code == null
+            ? await _distributedCache.GetStringAsync(PendingDeviceKey(user)) ?? deviceIdentifier
+            : deviceIdentifier;
         await _distributedCache.SetStringAsync(
-            PendingDeviceKey(user), deviceIdentifier, _pendingDeviceCacheEntryOptions);
+            PendingDeviceKey(user), pendingDeviceIdentifier, _pendingDeviceCacheEntryOptions);
 
         return code;
     }

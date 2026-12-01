@@ -189,11 +189,11 @@ public class NewDeviceVerificationOtpStoreTests
     // Device-Identifier header on the resend request (PM-43467) and that release has aged out of the
     // support window.
     /// <summary>
-    /// A login attempt while the issuance limit withholds codes still records the device, so a resend without
-    /// the Device-Identifier header can find it once the limit lifts.
+    /// A login attempt while the issuance limit withholds codes keeps the device that got the last code, so
+    /// another device cannot redirect a later resend without the Device-Identifier header.
     /// </summary>
     [Theory, BitAutoData]
-    public async Task IssueAsync_IssuanceLimitReached_StillRecordsPendingDevice(User user)
+    public async Task IssueAsync_IssuanceLimitReached_KeepsPendingDeviceOfLastCode(User user)
     {
         var sutProvider = BuildSutProviderOverRealCache();
         for (var i = 0; i < 5; i++)
@@ -202,7 +202,36 @@ public class NewDeviceVerificationOtpStoreTests
         }
 
         Assert.Null(await sutProvider.Sut.IssueAsync(user, "second-device"));
-        Assert.Equal("second-device", await sutProvider.Sut.GetPendingDeviceIdentifierAsync(user));
+        Assert.Equal("first-device", await sutProvider.Sut.GetPendingDeviceIdentifierAsync(user));
+    }
+
+    /// <summary>
+    /// A withheld code still refreshes the pending device record, so it outlives the issuance window and a
+    /// resend without the Device-Identifier header finds the device once the limit lifts.
+    /// </summary>
+    [Theory, BitAutoData]
+    public async Task IssueAsync_IssuanceLimitReached_RefreshesPendingDeviceRecord(
+        SutProvider<NewDeviceVerificationOtpStore> sutProvider, User user)
+    {
+        var deviceIdentifier = "device-identifier";
+        var pendingDeviceKey = $"NewDeviceVerification_PendingDevice_{user.Id}_{user.SecurityStamp}";
+        sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
+            .GenerateTokenWithIssuanceLimitAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<string>())
+            .Returns((string)null);
+        sutProvider.GetDependency<IDistributedCache>()
+            .GetAsync(pendingDeviceKey, Arg.Any<CancellationToken>())
+            .Returns(Encoding.UTF8.GetBytes(deviceIdentifier));
+
+        Assert.Null(await sutProvider.Sut.IssueAsync(user, "other-device"));
+
+        await sutProvider.GetDependency<IDistributedCache>()
+            .Received(1)
+            .SetAsync(
+                pendingDeviceKey,
+                Arg.Is<byte[]>(bytes => Encoding.UTF8.GetString(bytes) == deviceIdentifier),
+                Arg.Any<DistributedCacheEntryOptions>(),
+                Arg.Any<CancellationToken>());
     }
 
     // TODO: PM-43465 - Delete this test along with GetPendingDeviceIdentifierAsync once mobile sends the
