@@ -57,6 +57,11 @@ public class AdminRecoverAccountCommand(
             return new UserNotFoundError();
         }
 
+        if (request.ResetMasterPassword && await IsSoleConfirmedOwnerOfAnotherOrganizationAsync(user.Id, request.OrgId))
+        {
+            return new SoleOwnerOfAnotherOrganizationError();
+        }
+
         // Password reset
         if (request.ResetMasterPassword)
         {
@@ -136,6 +141,28 @@ public class AdminRecoverAccountCommand(
         }
 
         return new None();
+    }
+
+    /// <summary>
+    /// Whether the user is a confirmed owner of another organization that has no other confirmed owner
+    /// (or confirmed provider). Recovering such an account would hand that organization to the recovering one.
+    /// </summary>
+    private async Task<bool> IsSoleConfirmedOwnerOfAnotherOrganizationAsync(Guid userId, Guid recoveringOrganizationId)
+    {
+        var otherOwnerMemberships = (await organizationUserRepository.GetManyByUserAsync(userId))
+            .Where(ou => ou.OrganizationId != recoveringOrganizationId &&
+                         ou.Type == OrganizationUserType.Owner &&
+                         ou.Status == OrganizationUserStatusType.Confirmed);
+
+        foreach (var membership in otherOwnerMemberships)
+        {
+            if (!await hasConfirmedOwnersExceptQuery.HasConfirmedOwnersExceptAsync(membership.OrganizationId, [membership.Id]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

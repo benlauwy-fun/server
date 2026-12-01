@@ -59,6 +59,11 @@ public class OrganizationUserAcceptRequestModel
     [EncryptedString]
     [EncryptedStringLength(1000)]
     public string ResetPasswordKey { get; set; }
+    // Required alongside ResetPasswordKey so the user proves consent to account recovery enrollment
+    [StringLength(300)]
+    public string MasterPasswordHash { get; set; }
+    public string OTP { get; set; }
+    public string Secret => !string.IsNullOrEmpty(MasterPasswordHash) ? MasterPasswordHash : OTP;
 }
 
 public class OrganizationUserConfirmRequestModel

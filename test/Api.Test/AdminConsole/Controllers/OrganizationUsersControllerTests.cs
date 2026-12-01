@@ -224,6 +224,7 @@ public class OrganizationUsersControllerTests
 
         sutProvider.GetDependency<IPolicyRequirementQuery>().GetAsync<ResetPasswordPolicyRequirement>(user.Id)
             .Returns(policyRequirement);
+        userService.VerifySecretAsync(user, model.Secret).Returns(true);
 
         // Act
         await sutProvider.Sut.Accept(orgId, orgUserId, model);
@@ -235,6 +236,77 @@ public class OrganizationUsersControllerTests
             .UpdateUserResetPasswordEnrollmentAsync(orgId, user.Id, model.ResetPasswordKey, user.Id);
 
         await userService.Received(1).GetUserByPrincipalAsync(default);
+    }
+
+    [Theory]
+    [BitAutoData]
+    public async Task Accept_WhenAutoEnrollEnabled_WithIncorrectSecret_ThrowsAndDoesNotAccept(Guid orgId, Guid orgUserId,
+        OrganizationUserAcceptRequestModel model, User user, OrganizationUser organizationUser,
+        SutProvider<OrganizationUsersController> sutProvider)
+    {
+        // Arrange
+        organizationUser.OrganizationId = orgId;
+
+        var userService = sutProvider.GetDependency<IUserService>();
+        userService.GetUserByPrincipalAsync(default).ReturnsForAnyArgs(user);
+        userService.VerifySecretAsync(user, model.Secret).Returns(false);
+        sutProvider.GetDependency<IOrganizationUserRepository>().GetByIdAsync(orgUserId).Returns(organizationUser);
+
+        var policyRequirement = new ResetPasswordPolicyRequirement([
+            new PolicyDetails
+            {
+                OrganizationId = orgId,
+                PolicyData = CoreHelpers.ClassToJsonData(new ResetPasswordDataModel { AutoEnrollEnabled = true })
+            }
+        ]);
+
+        sutProvider.GetDependency<IPolicyRequirementQuery>().GetAsync<ResetPasswordPolicyRequirement>(user.Id)
+            .Returns(policyRequirement);
+
+        // Act
+        var exception = await Assert.ThrowsAsync<BadRequestException>(() => sutProvider.Sut.Accept(orgId, orgUserId, model));
+
+        // Assert
+        Assert.Equal("Incorrect password", exception.Message);
+        await sutProvider.GetDependency<IAcceptOrgUserCommand>().DidNotReceiveWithAnyArgs()
+            .AcceptOrgUserByEmailTokenAsync(default, default, default, default);
+        await sutProvider.GetDependency<IUpdateUserResetPasswordEnrollmentCommand>().DidNotReceiveWithAnyArgs()
+            .UpdateUserResetPasswordEnrollmentAsync(default, default, default, default);
+    }
+
+    [Theory]
+    [BitAutoData]
+    public async Task Accept_WhenAutoEnrollEnabled_WithoutSecret_ThrowsAndDoesNotAccept(Guid orgId, Guid orgUserId,
+        OrganizationUserAcceptRequestModel model, User user, OrganizationUser organizationUser,
+        SutProvider<OrganizationUsersController> sutProvider)
+    {
+        // Arrange
+        model.MasterPasswordHash = null;
+        model.OTP = null;
+        organizationUser.OrganizationId = orgId;
+
+        var userService = sutProvider.GetDependency<IUserService>();
+        userService.GetUserByPrincipalAsync(default).ReturnsForAnyArgs(user);
+        sutProvider.GetDependency<IOrganizationUserRepository>().GetByIdAsync(orgUserId).Returns(organizationUser);
+
+        var policyRequirement = new ResetPasswordPolicyRequirement([
+            new PolicyDetails
+            {
+                OrganizationId = orgId,
+                PolicyData = CoreHelpers.ClassToJsonData(new ResetPasswordDataModel { AutoEnrollEnabled = true })
+            }
+        ]);
+
+        sutProvider.GetDependency<IPolicyRequirementQuery>().GetAsync<ResetPasswordPolicyRequirement>(user.Id)
+            .Returns(policyRequirement);
+
+        // Act
+        await Assert.ThrowsAsync<BadRequestException>(() => sutProvider.Sut.Accept(orgId, orgUserId, model));
+
+        // Assert
+        await userService.DidNotReceiveWithAnyArgs().VerifySecretAsync(default, default);
+        await sutProvider.GetDependency<IAcceptOrgUserCommand>().DidNotReceiveWithAnyArgs()
+            .AcceptOrgUserByEmailTokenAsync(default, default, default, default);
     }
 
     [Theory]

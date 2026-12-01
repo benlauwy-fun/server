@@ -493,6 +493,12 @@ public class OrganizationUsersController : BaseAdminConsoleController
             throw new BadRequestException("Master Password reset is required, but not provided.");
         }
 
+        if (autoEnrollEnabled &&
+            (string.IsNullOrEmpty(model.Secret) || !await _userService.VerifySecretAsync(user, model.Secret)))
+        {
+            throw new BadRequestException("Incorrect password");
+        }
+
         await _acceptOrgUserCommand.AcceptOrgUserByEmailTokenAsync(organizationUserId, user, model.Token, _userService);
 
         if (autoEnrollEnabled)

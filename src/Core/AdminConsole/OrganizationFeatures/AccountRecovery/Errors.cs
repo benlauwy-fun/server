@@ -11,3 +11,4 @@ public record UserNotFoundError() : NotFoundError("User not found.");
 public record KeyConnectorUserError() : BadRequestError("Cannot reset password of a user with Key Connector.");
 public record PasswordUpdateFailedError(string ErrorMessage) : BadRequestError(ErrorMessage);
 public record OrganizationNotFoundError() : NotFoundError("Organization not found.");
+public record SoleOwnerOfAnotherOrganizationError() : BadRequestError("This user is the only owner of another organization. That organization must add another owner before this account can be recovered.");
