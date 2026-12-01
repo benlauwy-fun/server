@@ -47,6 +47,6 @@ public class OrganizationInitiateDeleteCommand : IOrganizationInitiateDeleteComm
             throw new BadRequestException(OrganizationAdminNotFoundErrorMessage);
         }
         var token = _orgDeleteTokenDataFactory.Protect(new OrgDeleteTokenable(organization, _timeProvider));
-        await _mailService.SendInitiateDeleteOrganzationEmailAsync(orgAdminEmail, organization, token);
+        await _mailService.SendInitiateDeleteOrganzationEmailAsync(orgAdmin.Email, organization, token);
     }
 }

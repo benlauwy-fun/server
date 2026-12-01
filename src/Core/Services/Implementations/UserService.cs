@@ -367,13 +367,14 @@ public class UserService : UserManager<User>, IUserService
             return;
         }
 
+        // Mail the stored address: the lookup can match a different spelling (e.g. accent-insensitive collation).
         if (string.IsNullOrWhiteSpace(user.MasterPasswordHint))
         {
-            await _mailService.SendNoMasterPasswordHintEmailAsync(email);
+            await _mailService.SendNoMasterPasswordHintEmailAsync(user.Email);
             return;
         }
 
-        await _mailService.SendMasterPasswordHintEmailAsync(email, user.MasterPasswordHint);
+        await _mailService.SendMasterPasswordHintEmailAsync(user.Email, user.MasterPasswordHint);
     }
 
     public async Task SendEmailVerificationAsync(User user)
