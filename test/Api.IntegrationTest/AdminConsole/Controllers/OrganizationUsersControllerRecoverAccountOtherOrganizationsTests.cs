@@ -18,7 +18,7 @@ namespace Bit.Api.IntegrationTest.AdminConsole.Controllers;
 
 /// <summary>
 /// Recovering an account removes the user from every other organization they belong to,
-/// except where removing them would leave that organization without a confirmed owner.
+/// and is refused when the user is the only confirmed owner of another organization.
 /// </summary>
 public class OrganizationUsersControllerRecoverAccountOtherOrganizationsTests : IClassFixture<ApiApplicationFactory>, IAsyncLifetime
 {
@@ -68,14 +68,12 @@ public class OrganizationUsersControllerRecoverAccountOtherOrganizationsTests : 
     }
 
     [Fact]
-    public async Task RecoverAccount_RemovesUserFromOtherOrganizations_ExceptWhereSoleOwner()
+    public async Task RecoverAccount_RemovesUserFromOtherOrganizations()
     {
         // Arrange
         _featureService.IsEnabled(FeatureFlagKeys.AccountRecoveryMultiOrgCheck).Returns(true);
 
         var (targetEmail, targetOrganizationUser) = await CreateRecoverableUserAsync();
-        var (_, soleOwnerOrganizationUser) = await OrganizationTestHelpers.SignUpAsync(_factory,
-            ownerEmail: targetEmail, billingEmail: targetEmail);
         var otherOrganization = await CreateOrganizationWithOtherOwnerAsync();
         var otherOrganizationUser = await OrganizationTestHelpers.CreateUserAsync(_factory, otherOrganization.Id,
             targetEmail, OrganizationUserType.Admin);
@@ -88,8 +86,39 @@ public class OrganizationUsersControllerRecoverAccountOtherOrganizationsTests : 
 
         var membershipIds = await GetMembershipIdsAsync(targetOrganizationUser.UserId!.Value);
         Assert.Contains(targetOrganizationUser.Id, membershipIds);
-        Assert.Contains(soleOwnerOrganizationUser.Id, membershipIds);
         Assert.DoesNotContain(otherOrganizationUser.Id, membershipIds);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RecoverAccount_RefusesWhenUserIsSoleOwnerOfAnotherOrganization(bool multiOrgCheckEnabled)
+    {
+        // Arrange
+        _featureService.IsEnabled(FeatureFlagKeys.AccountRecoveryMultiOrgCheck).Returns(multiOrgCheckEnabled);
+
+        var (targetEmail, targetOrganizationUser) = await CreateRecoverableUserAsync();
+        var (_, soleOwnerOrganizationUser) = await OrganizationTestHelpers.SignUpAsync(_factory,
+            ownerEmail: targetEmail, billingEmail: targetEmail);
+        var otherOrganization = await CreateOrganizationWithOtherOwnerAsync();
+        var otherOrganizationUser = await OrganizationTestHelpers.CreateUserAsync(_factory, otherOrganization.Id,
+            targetEmail, OrganizationUserType.Admin);
+        var userBefore = await _factory.GetService<IUserRepository>().GetByIdAsync(targetOrganizationUser.UserId!.Value);
+
+        // Act
+        var response = await RecoverAccountAsync(targetOrganizationUser);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        var userAfter = await _factory.GetService<IUserRepository>().GetByIdAsync(targetOrganizationUser.UserId!.Value);
+        Assert.Equal(userBefore!.MasterPassword, userAfter!.MasterPassword);
+        Assert.Equal(userBefore.Key, userAfter.Key);
+
+        var membershipIds = await GetMembershipIdsAsync(targetOrganizationUser.UserId!.Value);
+        Assert.Contains(targetOrganizationUser.Id, membershipIds);
+        Assert.Contains(soleOwnerOrganizationUser.Id, membershipIds);
+        Assert.Contains(otherOrganizationUser.Id, membershipIds);
     }
 
     [Fact]
