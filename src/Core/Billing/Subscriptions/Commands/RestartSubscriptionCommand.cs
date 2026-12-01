@@ -110,8 +110,15 @@ public class RestartSubscriptionCommand(
 
         var subscription = await stripeAdapter.CreateSubscriptionAsync(options);
 
+        organization.GatewaySubscriptionId = subscription.Id;
+
         if (usingPayPal && subscription.Status == SubscriptionStatus.Incomplete)
         {
+            // Link the new subscription before charging so a failure after payment cannot lead to a second restart.
+            organization.Enabled = false;
+            organization.RevisionDate = DateTime.UtcNow;
+            await replaceOrganizationAndUpdateCacheCommand.RunAsync(organization);
+
             var invoice = await stripeAdapter.UpdateInvoiceAsync(subscription.LatestInvoiceId,
                 new InvoiceUpdateOptions { AutoAdvance = false, Expand = ["customer"] });
 
@@ -120,7 +127,6 @@ public class RestartSubscriptionCommand(
             subscription = await stripeAdapter.GetSubscriptionAsync(subscription.Id);
         }
 
-        organization.GatewaySubscriptionId = subscription.Id;
         organization.Enabled = subscription.Status is SubscriptionStatus.Active or SubscriptionStatus.Trialing;
 
         if (organization.Enabled)

@@ -12,6 +12,7 @@ using Bit.Core.Exceptions;
 using Bit.Core.Services;
 using Bit.Core.Test.Billing.Mocks;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using Stripe;
 using Xunit;
 
@@ -524,10 +525,85 @@ public class RestartSubscriptionCommandTests
             Arg.Is<Bit.Core.Billing.Subscriptions.Models.SubscriberId>(id => id.IsT1 && id.AsT1.Value == organizationId),
             invoice);
 
-        await _replaceOrganizationAndUpdateCacheCommand.Received(1).RunAsync(Arg.Is<Organization>(org =>
-            org.GatewaySubscriptionId == "sub_new" &&
-            org.Enabled == expectedEnabled &&
-            org.ExpirationDate == (expectedEnabled ? currentPeriodEnd : null)));
+        Assert.Equal("sub_new", organization.GatewaySubscriptionId);
+        Assert.Equal(expectedEnabled, organization.Enabled);
+        Assert.Equal(expectedEnabled ? currentPeriodEnd : null, organization.ExpirationDate);
+        await _replaceOrganizationAndUpdateCacheCommand.Received(2).RunAsync(organization);
+    }
+
+    [Fact]
+    public async Task Run_Organization_PayPalCustomer_SavesNewSubscriptionBeforePaying()
+    {
+        var organizationId = Guid.NewGuid();
+        var organization = new Organization
+        {
+            Id = organizationId,
+            PlanType = PlanType.EnterpriseAnnually,
+            GatewaySubscriptionId = "sub_canceled",
+            Enabled = true
+        };
+
+        var plan = MockPlans.Get(PlanType.EnterpriseAnnually);
+
+        var existingSubscription = new Subscription
+        {
+            Id = "sub_canceled",
+            Status = SubscriptionStatus.Canceled,
+            CustomerId = "cus_123",
+            Items = new StripeList<SubscriptionItem>
+            {
+                Data =
+                [
+                    new SubscriptionItem { Price = new Price { Id = plan.PasswordManager.StripeSeatPlanId }, Quantity = 10 }
+                ]
+            },
+            Metadata = new Dictionary<string, string> { ["organizationId"] = organizationId.ToString() }
+        };
+
+        var payPalCustomer = new Customer
+        {
+            Id = "cus_123",
+            Metadata = new Dictionary<string, string> { [MetadataKeys.BraintreeCustomerId] = "bt_123" }
+        };
+
+        var invoice = new Invoice { Id = "in_123", Customer = payPalCustomer };
+
+        _subscriberService.GetSubscription(organization).Returns(existingSubscription);
+        _pricingClient.ListPlans().Returns([plan]);
+        _stripeAdapter.GetCustomerAsync("cus_123", Arg.Any<CustomerGetOptions>()).Returns(payPalCustomer);
+        _stripeAdapter.CreateSubscriptionAsync(Arg.Any<SubscriptionCreateOptions>()).Returns(new Subscription
+        {
+            Id = "sub_new",
+            Status = SubscriptionStatus.Incomplete,
+            LatestInvoiceId = "in_123"
+        });
+        _stripeAdapter.UpdateInvoiceAsync("in_123", Arg.Any<InvoiceUpdateOptions>()).Returns(invoice);
+        _stripeAdapter.GetSubscriptionAsync("sub_new", Arg.Any<SubscriptionGetOptions>())
+            .ThrowsAsync(new Exception("Stripe unavailable"));
+
+        string? savedSubscriptionIdBeforePayment = null;
+        bool? savedEnabledBeforePayment = null;
+        _replaceOrganizationAndUpdateCacheCommand
+            .When(command => command.RunAsync(Arg.Any<Organization>()))
+            .Do(callInfo =>
+            {
+                var saved = callInfo.Arg<Organization>();
+                savedSubscriptionIdBeforePayment = saved.GatewaySubscriptionId;
+                savedEnabledBeforePayment = saved.Enabled;
+            });
+        _braintreeService
+            .When(service => service.PayInvoice(Arg.Any<Bit.Core.Billing.Subscriptions.Models.SubscriberId>(), invoice))
+            .Do(_ => Assert.Equal("sub_new", savedSubscriptionIdBeforePayment));
+
+        var result = await _command.Run(organization);
+
+        Assert.True(result.IsT3);
+
+        await _braintreeService.Received(1).PayInvoice(
+            Arg.Any<Bit.Core.Billing.Subscriptions.Models.SubscriberId>(), invoice);
+        await _replaceOrganizationAndUpdateCacheCommand.Received(1).RunAsync(organization);
+        Assert.Equal("sub_new", savedSubscriptionIdBeforePayment);
+        Assert.False(savedEnabledBeforePayment);
     }
 
     [Fact]
