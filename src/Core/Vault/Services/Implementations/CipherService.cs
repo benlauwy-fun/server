@@ -1115,7 +1115,7 @@ public class CipherService : ICipherService
         }
 
         // An omitted type deserializes as the enum default (text).
-        if (!obj.TryGetPropertyValue(nameof(CipherFieldData.Type), out var typeNode) || typeNode == null)
+        if (!obj.TryGetPropertyValue(nameof(CipherFieldData.Type), out var typeNode))
         {
             return FieldType.Text;
         }

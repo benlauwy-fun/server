@@ -3738,6 +3738,18 @@ public class CipherServiceTests
     }
 
     [Theory, BitAutoData]
+    public async Task SaveDetailsAsync_HidePasswordsMember_DropsNullTypedField(SutProvider<CipherService> sutProvider)
+    {
+        var (cipher, savingUserId) = SetupOrganizationLoginUpdate(sutProvider, false,
+            newData: "{\"Name\":\"2.new-name\",\"fields\":[{\"Type\":null,\"Name\":\"2.n\",\"Value\":\"2.v\"}]}");
+
+        await sutProvider.Sut.SaveDetailsAsync(cipher, savingUserId, null);
+
+        var saved = JsonSerializer.Deserialize<CipherLoginData>(cipher.Data)!;
+        Assert.Equal("2.stored-hidden", Assert.Single(saved.Fields).Value);
+    }
+
+    [Theory, BitAutoData]
     public async Task SaveDetailsAsync_HidePasswordsMember_ChangingType_Throws(SutProvider<CipherService> sutProvider)
     {
         var (cipher, savingUserId) = SetupOrganizationLoginUpdate(sutProvider, viewPassword: false);
