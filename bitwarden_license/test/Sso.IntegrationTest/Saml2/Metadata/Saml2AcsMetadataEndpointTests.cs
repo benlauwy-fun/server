@@ -37,6 +37,7 @@ public class Saml2AcsMetadataEndpointTests(SsoApplicationFactory factory) : ICla
                 IdpX509PublicCert = CoreHelpers.Base64UrlEncode(BuildTestCertificate().RawData),
             }))
             .WithSamlSigningCertificate(BuildTestCertificate())
+            .WithSamlDecryptionCertificate(BuildTestCertificate())
             .BuildAsync();
 
         var client = testData.Factory.CreateClient();
@@ -57,16 +58,13 @@ public class Saml2AcsMetadataEndpointTests(SsoApplicationFactory factory) : ICla
     }
 
     [Fact]
-    public async Task Metadata_ForSaml2Org_AddsEncryptionMethodsToExactlyOneKeyDescriptor()
+    public async Task Metadata_ForSaml2Org_PublishesTheSigningCertificateForSigningOnly()
     {
-        // This test app registers exactly one Service Provider (SP) certificate:
-        // SamlEnvironment.SpSigningCertificate. Because of this, the Sustainsys library creates
-        // exactly one KeyDescriptor element, with no "use" attribute.
-        // This test confirms that OnMetadataCreated adds the algorithms to that
-        // descriptor. This test also confirms that OnMetadataCreated does not add the algorithms
-        // to any other element.
+        // The signing certificate is the token-signing certificate. An IdP must never encrypt to it.
 
         // Arrange
+        var signingCertificate = BuildTestCertificate();
+        var decryptionCertificate = BuildTestCertificate();
         var testData = await new SsoTestDataBuilder()
             .WithSsoConfig(cfg => cfg!.SetData(new SsoConfigurationData
             {
@@ -75,7 +73,8 @@ public class Saml2AcsMetadataEndpointTests(SsoApplicationFactory factory) : ICla
                 IdpSingleSignOnServiceUrl = "https://idp.example.com/sso",
                 IdpX509PublicCert = CoreHelpers.Base64UrlEncode(BuildTestCertificate().RawData),
             }))
-            .WithSamlSigningCertificate(BuildTestCertificate())
+            .WithSamlSigningCertificate(signingCertificate)
+            .WithSamlDecryptionCertificate(decryptionCertificate)
             .BuildAsync();
 
         var client = testData.Factory.CreateClient();
@@ -85,10 +84,21 @@ public class Saml2AcsMetadataEndpointTests(SsoApplicationFactory factory) : ICla
         var xml = await response.Content.ReadAsStringAsync();
 
         // Assert
-        var doc = XDocument.Parse(xml);
-        var keyDescriptor = Assert.Single(doc.Descendants(Md + "KeyDescriptor"));
-        Assert.Equal(2, keyDescriptor.Elements(Md + "EncryptionMethod").Count());
+        var keyDescriptors = XDocument.Parse(xml).Descendants(Md + "KeyDescriptor").ToList();
+        Assert.Equal(2, keyDescriptors.Count);
+
+        var signing = Assert.Single(keyDescriptors, kd => (string?)kd.Attribute("use") == "signing");
+        Assert.Equal(Convert.ToBase64String(signingCertificate.RawData), ReadCertificate(signing));
+        Assert.Empty(signing.Elements(Md + "EncryptionMethod"));
+
+        var encryption = Assert.Single(keyDescriptors, kd => (string?)kd.Attribute("use") == "encryption");
+        Assert.Equal(Convert.ToBase64String(decryptionCertificate.RawData), ReadCertificate(encryption));
+        Assert.Equal(2, encryption.Elements(Md + "EncryptionMethod").Count());
     }
+
+    private static string ReadCertificate(XElement keyDescriptor) =>
+        keyDescriptor.Descendants(XNamespace.Get("http://www.w3.org/2000/09/xmldsig#") + "X509Certificate")
+            .Single().Value.Trim();
 
     [Fact]
     public async Task Metadata_ForOidcOrg_ReturnsNotFound()

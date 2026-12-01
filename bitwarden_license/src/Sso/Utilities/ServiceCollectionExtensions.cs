@@ -1,6 +1,7 @@
 ﻿// FIXME: Update this file to be null safe and then delete the line below
 #nullable disable
 
+using System.Security.Cryptography.X509Certificates;
 using Bit.Core.Auth.Sso;
 using Bit.Core.Business.Sso;
 using Bit.Core.Settings;
@@ -24,9 +25,11 @@ public static class ServiceCollectionExtensions
         GlobalSettings globalSettings)
     {
         // SAML SP Configuration
+        var spSigningCertificate = CoreHelpers.GetIdentityServerCertificate(globalSettings);
         var samlEnvironment = new SamlEnvironment
         {
-            SpSigningCertificate = CoreHelpers.GetIdentityServerCertificate(globalSettings),
+            SpSigningCertificate = spSigningCertificate,
+            SpDecryptionCertificate = GetSamlDecryptionCertificate(globalSettings, spSigningCertificate),
         };
         services.AddSingleton(s => samlEnvironment);
 
@@ -48,6 +51,50 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<ISaml2Rsa15DeprecationNotifier, Saml2Rsa15DeprecationNotifier>();
 
         return services;
+    }
+
+    /// <summary>
+    /// Loads the SAML 2.0 decryption certificate from <c>globalSettings:sso</c>, or returns null when none is set.
+    /// Throws when a configured certificate cannot be loaded or has no private key, and when it shares a key
+    /// with the token-signing certificate, because a decryption oracle on that key could forge token signatures.
+    /// </summary>
+    public static X509Certificate2 GetSamlDecryptionCertificate(GlobalSettings globalSettings,
+        X509Certificate2 spSigningCertificate)
+    {
+        X509Certificate2 certificate = null;
+        if (CoreHelpers.SettingHasValue(globalSettings.Sso.SamlDecryptionCertificateLocation))
+        {
+            certificate = CoreHelpers.GetCertificate(globalSettings.Sso.SamlDecryptionCertificateLocation,
+                globalSettings.Sso.SamlDecryptionCertificatePassword);
+        }
+        else if (CoreHelpers.SettingHasValue(globalSettings.Sso.SamlDecryptionCertificateThumbprint))
+        {
+            certificate = CoreHelpers.GetCertificate(globalSettings.Sso.SamlDecryptionCertificateThumbprint);
+        }
+        else
+        {
+            return null;
+        }
+
+        if (certificate == null)
+        {
+            throw new InvalidOperationException("The SAML decryption certificate was not found.");
+        }
+
+        if (!certificate.HasPrivateKey)
+        {
+            throw new InvalidOperationException("The SAML decryption certificate has no private key.");
+        }
+
+        if (spSigningCertificate != null &&
+            certificate.PublicKey.EncodedKeyValue.RawData.AsSpan()
+                .SequenceEqual(spSigningCertificate.PublicKey.EncodedKeyValue.RawData))
+        {
+            throw new InvalidOperationException(
+                "The SAML decryption certificate must not use the Identity Server signing key.");
+        }
+
+        return certificate;
     }
 
     /// <summary>

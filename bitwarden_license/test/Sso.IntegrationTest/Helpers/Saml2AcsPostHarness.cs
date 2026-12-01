@@ -55,7 +55,7 @@ public static class Saml2AcsPostHarness
             }));
         if (spCertificate != null)
         {
-            builder.WithSamlSigningCertificate(spCertificate);
+            builder.WithSamlDecryptionCertificate(spCertificate);
         }
         if (rsa15DeprecationFlag)
         {

@@ -811,6 +811,17 @@ public class GlobalSettings : IGlobalSettings
             get => string.IsNullOrWhiteSpace(_rsa15DeprecationDate) ? "January 19, 2027" : _rsa15DeprecationDate;
             set => _rsa15DeprecationDate = value;
         }
+        /// <summary>
+        /// Path to a PFX file that holds the certificate SAML 2.0 uses to decrypt assertions.
+        /// It must not be the Identity Server token-signing certificate.
+        /// </summary>
+        public string SamlDecryptionCertificateLocation { get; set; }
+        public string SamlDecryptionCertificatePassword { get; set; }
+        /// <summary>
+        /// Thumbprint of the SAML 2.0 decryption certificate in the current user's certificate store.
+        /// Used when <see cref="SamlDecryptionCertificateLocation"/> is not set.
+        /// </summary>
+        public string SamlDecryptionCertificateThumbprint { get; set; }
     }
 
     public class StripeSettings

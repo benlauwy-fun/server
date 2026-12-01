@@ -489,6 +489,69 @@ public class Saml2EncryptedAssertionInspectorTests
         Assert.Equal(Saml2EncryptedAssertionInspector.KeyTransportAlgorithmNotAcceptedMessage, exception.Message);
     }
 
+    [Fact]
+    public void EnsureAcceptedKeyTransportAlgorithms_DocumentTypeDefaultsOaepAlgorithm_Throws()
+    {
+        // The parsed DOM shows the OAEP default, but decryption re-parses OuterXml, which has no Algorithm.
+        var envelope = BuildEnvelopeWithDocumentType(BuildNestedEncryptedAssertionWithoutAlgorithm());
+        Assert.Equal(RsaOaepMgf1P, ReadEncryptionMethodAlgorithm(envelope)?.Value);
+
+        var exception = Assert.Throws<Exception>(
+            () => Saml2EncryptedAssertionInspector.EnsureAcceptedKeyTransportAlgorithms(envelope));
+
+        Assert.Equal(Saml2EncryptedAssertionInspector.KeyTransportAlgorithmNotAcceptedMessage, exception.Message);
+    }
+
+    [Fact]
+    public void EnsureAcceptedKeyTransportAlgorithms_DocumentTypeWithExplicitOaepAlgorithm_Throws()
+    {
+        var envelope = BuildEnvelopeWithDocumentType(BuildNestedEncryptedAssertion(RsaOaepMgf1P));
+
+        var exception = Assert.Throws<Exception>(
+            () => Saml2EncryptedAssertionInspector.EnsureAcceptedKeyTransportAlgorithms(envelope));
+
+        Assert.Equal(Saml2EncryptedAssertionInspector.KeyTransportAlgorithmNotAcceptedMessage, exception.Message);
+    }
+
+    [Fact]
+    public void EnsureAcceptedKeyTransportAlgorithms_DefaultedOaepAlgorithmAfterDocumentTypeRemoved_Throws()
+    {
+        var envelope = BuildEnvelopeWithDocumentType(BuildNestedEncryptedAssertionWithoutAlgorithm());
+        envelope.OwnerDocument.RemoveChild(envelope.OwnerDocument.DocumentType!);
+        var algorithm = ReadEncryptionMethodAlgorithm(envelope);
+        Assert.NotNull(algorithm);
+        Assert.False(algorithm.Specified);
+
+        var exception = Assert.Throws<Exception>(
+            () => Saml2EncryptedAssertionInspector.EnsureAcceptedKeyTransportAlgorithms(envelope));
+
+        Assert.Equal(Saml2EncryptedAssertionInspector.KeyTransportAlgorithmNotAcceptedMessage, exception.Message);
+    }
+
+    [Fact]
+    public void EnsureNoDocumentType_NoDocumentType_DoesNotThrow()
+    {
+        var envelope = BuildEnvelope(BuildNestedEncryptedAssertion(RsaOaepMgf1P));
+
+        Saml2EncryptedAssertionInspector.EnsureNoDocumentType(envelope);
+    }
+
+    private static string BuildNestedEncryptedAssertionWithoutAlgorithm() =>
+        BuildNestedEncryptedAssertion(RsaPkcs1).Replace($" Algorithm=\"{RsaPkcs1}\"", string.Empty);
+
+    private static XmlAttribute? ReadEncryptionMethodAlgorithm(XmlElement envelope) =>
+        ((XmlElement)envelope.GetElementsByTagName("EncryptionMethod", "http://www.w3.org/2001/04/xmlenc#")[0]!)
+            .GetAttributeNode("Algorithm");
+
+    private static XmlElement BuildEnvelopeWithDocumentType(string assertionElement)
+    {
+        var document = new XmlDocument { XmlResolver = null, PreserveWhitespace = true };
+        document.LoadXml(
+            "<!DOCTYPE samlp:Response [<!ATTLIST xenc:EncryptionMethod Algorithm CDATA \"" + RsaOaepMgf1P + "\">]>" +
+            BuildEnvelope(assertionElement).OuterXml);
+        return document.DocumentElement!;
+    }
+
     private static string BuildManyRetrievalMethodsAssertion(int retrievalMethodCount, int keyCount, string otherElement)
     {
         var encryptedKey =

@@ -62,6 +62,8 @@ public static class Saml2EncryptedAssertionInspector
     /// </remarks>
     public static void EnsureAcceptedKeyTransportAlgorithms(XmlElement envelope)
     {
+        EnsureNoDocumentType(envelope);
+
         var encryptedAssertions = envelope.ChildNodes
             .OfType<XmlElement>()
             .Where(e => e.LocalName == "EncryptedAssertion"
@@ -79,6 +81,22 @@ public static class Saml2EncryptedAssertionInspector
             }
 
             EnsureRetrievalMethodsNameEncryptedKeys(encryptedAssertion);
+        }
+    }
+
+    /// <summary>
+    /// Throws when the envelope's document has a document type declaration (DTD).
+    /// </summary>
+    /// <remarks>
+    /// A DTD can declare a default attribute value, such as an OAEP Algorithm on xenc:EncryptionMethod.
+    /// The parser adds that attribute to this document, but decryption re-parses the assertion's OuterXml,
+    /// which omits defaulted attributes and the DTD. SAML messages never need a DTD.
+    /// </remarks>
+    public static void EnsureNoDocumentType(XmlElement envelope)
+    {
+        if (envelope.OwnerDocument?.DocumentType != null)
+        {
+            throw new Exception(KeyTransportAlgorithmNotAcceptedMessage);
         }
     }
 
@@ -208,6 +226,8 @@ public static class Saml2EncryptedAssertionInspector
         // The xenc:EncryptionMethod child of xenc:EncryptedKey names the key encryption algorithm.
         // The xenc:EncryptionMethod child of xenc:EncryptedData names the data encryption algorithm.
         // Read only the first one. The indexer restricts the read to a direct child.
-        return encryptedKey["EncryptionMethod", _xencNamespace]?.GetAttribute("Algorithm");
+        // Read only an attribute written in the message. A DTD default is not in the text that decryption reads.
+        var algorithm = encryptedKey["EncryptionMethod", _xencNamespace]?.GetAttributeNode("Algorithm");
+        return algorithm is { Specified: true } ? algorithm.Value : null;
     }
 }

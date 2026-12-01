@@ -7,4 +7,7 @@ public interface ISsoSettings
     bool EnforceSsoPolicyForAllUsers { get; set; }
     int Rsa15DeprecationEmailCooldownInDays { get; set; }
     string Rsa15DeprecationDate { get; set; }
+    string SamlDecryptionCertificateLocation { get; set; }
+    string SamlDecryptionCertificatePassword { get; set; }
+    string SamlDecryptionCertificateThumbprint { get; set; }
 }
