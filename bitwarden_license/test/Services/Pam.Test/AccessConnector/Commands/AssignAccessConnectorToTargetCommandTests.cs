@@ -201,7 +201,9 @@ public class AssignAccessConnectorToTargetCommandTests
             () => sutProvider.Sut.AssignAsync(
                 accessConnector.OrganizationId, actingUserId, accessConnector.Id, target.Id));
 
-        Assert.Equal("You need edit access to every item this target system rotates.", exception.Message);
+        Assert.Equal(
+            "You need edit access, and an active lease on any leasing-gated item, to every item this target system rotates.",
+            exception.Message);
         await sutProvider.GetDependency<IPamAccessConnectorRepository>().DidNotReceiveWithAnyArgs()
             .CreateAssignmentAsync(default!);
         await sutProvider.GetDependency<IAccessAuditEventEmitter>().DidNotReceiveWithAnyArgs().EmitAsync(default!);
