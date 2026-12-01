@@ -1,8 +1,9 @@
 # This workflow builds fork PRs in the context of the PR target, with access to secrets.
-# It only runs when a user with write access adds the "ci:signed-build" label to a fork PR.
+# It only runs when a user with write access adds the "ci:signed-build" label to a fork PR,
+# and only if the PR's head commit has an approving review from a user with write access.
 # Pushes to the PR branch (including "Update branch") do not trigger it.
-# The label is removed once the build starts, so every new commit needs to be reviewed and labeled again.
-# Only add the label after reviewing the PR to ensure that no malicious code has been introduced, as it allows the code on the forked branch to have access to workflow secrets.
+# The label is removed once the build starts, so every new commit needs to be reviewed, approved and labeled again.
+# Only approve and label after reviewing the PR to ensure that no malicious code has been introduced, as it allows the code on the forked branch to have access to workflow secrets.
 
 name: Build (Fork PR)
 
@@ -45,9 +46,46 @@ jobs:
             fi
           fi
 
+  check-approval:
+    name: Check head commit is approved
+    needs: check-run
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Require an approving review of the head commit from a user with write access
+        env:
+          GH_TOKEN: ${{ github.token }}
+          _PR_NUMBER: ${{ github.event.pull_request.number }}
+          _HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # The label applies to the PR, not to a commit, so the approval must name the exact commit that will be built.
+          # Only a reviewer's latest approve/request-changes review counts, so a later "Request changes" revokes an approval.
+          APPROVERS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$_PR_NUMBER/reviews" \
+            | jq -rs 'add // []
+              | map(select(.state == "APPROVED" or .state == "CHANGES_REQUESTED"))
+              | group_by(.user.login)[]
+              | last
+              | select(.state == "APPROVED" and .commit_id == env._HEAD_SHA)
+              | .user.login')
+
+          for APPROVER in $APPROVERS; do
+            PERMISSION=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$APPROVER/permission" --jq '.permission' 2>/dev/null || echo "none")
+            if [[ "$PERMISSION" == "admin" || "$PERMISSION" == "write" ]]; then
+              echo "Head commit $_HEAD_SHA is approved by $APPROVER ($PERMISSION)."
+              exit 0
+            fi
+          done
+
+          echo "::error::Head commit $_HEAD_SHA has no approving review from a user with write access. Review and approve this exact commit, then add the ci:signed-build label again."
+          exit 1
+
   run-workflow:
     name: Build
-    needs: check-run
+    needs:
+      - check-run
+      - check-approval
     uses: ./.github/workflows/build.yml
     secrets: inherit
 
