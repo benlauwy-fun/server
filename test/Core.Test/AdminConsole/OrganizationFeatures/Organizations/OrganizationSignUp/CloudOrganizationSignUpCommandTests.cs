@@ -4,6 +4,7 @@ using Bit.Core.AdminConsole.OrganizationFeatures.OrganizationUsers;
 using Bit.Core.AdminConsole.OrganizationFeatures.Policies;
 using Bit.Core.AdminConsole.OrganizationFeatures.Policies.PolicyRequirements;
 using Bit.Core.AdminConsole.OrganizationFeatures.Policies.PolicyRequirements.Errors;
+using Bit.Core.Billing.Constants;
 using Bit.Core.Billing.Enums;
 using Bit.Core.Billing.Organizations.Commands;
 using Bit.Core.Billing.Organizations.Models;
@@ -257,6 +258,111 @@ public class CloudOrganizationSignUpCommandTests
         var exception = await Assert.ThrowsAsync<BadRequestException>(
            () => sutProvider.Sut.SignUpOrganizationAsync(signup));
         Assert.Contains(new SecretsManagerSeatsMustNotExceedPasswordManagerSeatsError().Message, exception.Message);
+    }
+
+    [Theory]
+    [BitAutoData(PlanType.EnterpriseAnnually)]
+    [BitAutoData(PlanType.TeamsMonthly)]
+    public async Task SignUpAsync_SecretsManagerTrial_WithEqualSeats_AppliesSecretsManagerStandaloneCoupon(
+        PlanType planType, OrganizationSignup signup, SutProvider<CloudOrganizationSignUpCommand> sutProvider)
+    {
+        signup.Plan = planType;
+        signup.UseSecretsManager = true;
+        signup.IsFromSecretsManagerTrial = true;
+        signup.AdditionalSeats = 1;
+        signup.AdditionalSmSeats = 1;
+        signup.AdditionalServiceAccounts = 0;
+        signup.AdditionalStorageGb = 0;
+        signup.PaymentMethodType = PaymentMethodType.Card;
+        signup.PremiumAccessAddon = false;
+        signup.IsFromProvider = false;
+        signup.UsePrivilegedControls = false;
+        signup.TrialLength = null;
+
+        sutProvider.GetDependency<IPricingClient>().GetPlanOrThrow(signup.Plan).Returns(MockPlans.Get(signup.Plan));
+
+        sutProvider.GetDependency<IPolicyRequirementQuery>()
+            .GetAsync<AutomaticUserConfirmationPolicyRequirement>(signup.Owner.Id)
+            .Returns(new AutomaticUserConfirmationPolicyRequirement([]));
+
+        sutProvider.GetDependency<IPolicyRequirementQuery>()
+            .GetAsync<SingleOrganizationPolicyRequirement>(signup.Owner.Id)
+            .Returns(new SingleOrganizationPolicyRequirement([]));
+
+        await sutProvider.Sut.SignUpOrganizationAsync(signup);
+
+        await sutProvider.GetDependency<IOrganizationBillingService>().Received(1).Finalize(
+            Arg.Is<OrganizationSale>(sale =>
+                sale.CustomerSetup.SystemCoupons.SequenceEqual(new[] { StripeConstants.CouponIDs.SecretsManagerStandalone })));
+    }
+
+    [Theory]
+    [BitAutoData]
+    public async Task SignUpAsync_SecretsManagerTrial_FreePlan_Succeeds(
+        OrganizationSignup signup, SutProvider<CloudOrganizationSignUpCommand> sutProvider)
+    {
+        signup.Plan = PlanType.Free;
+        signup.UseSecretsManager = true;
+        signup.IsFromSecretsManagerTrial = true;
+        signup.AdditionalSeats = 0;
+        signup.AdditionalSmSeats = null;
+        signup.AdditionalServiceAccounts = null;
+        signup.AdditionalStorageGb = 0;
+        signup.PremiumAccessAddon = false;
+        signup.IsFromProvider = false;
+        signup.UsePrivilegedControls = false;
+        signup.TrialLength = null;
+
+        var plan = MockPlans.Get(signup.Plan);
+        sutProvider.GetDependency<IPricingClient>().GetPlanOrThrow(signup.Plan).Returns(plan);
+
+        sutProvider.GetDependency<IPolicyRequirementQuery>()
+            .GetAsync<AutomaticUserConfirmationPolicyRequirement>(signup.Owner.Id)
+            .Returns(new AutomaticUserConfirmationPolicyRequirement([]));
+
+        sutProvider.GetDependency<IPolicyRequirementQuery>()
+            .GetAsync<SingleOrganizationPolicyRequirement>(signup.Owner.Id)
+            .Returns(new SingleOrganizationPolicyRequirement([]));
+
+        await sutProvider.Sut.SignUpOrganizationAsync(signup);
+
+        await sutProvider.GetDependency<IOrganizationRepository>().Received(1).CreateAsync(
+            Arg.Is<Organization>(o =>
+                o.Seats == plan.PasswordManager.BaseSeats &&
+                o.SmSeats == plan.SecretsManager.BaseSeats));
+        await sutProvider.GetDependency<IOrganizationBillingService>().DidNotReceiveWithAnyArgs().Finalize(default);
+    }
+
+    [Theory]
+    [BitAutoData(false, 500, null)]
+    [BitAutoData(false, 1, 1)]
+    [BitAutoData(true, 500, 1)]
+    [BitAutoData(true, 10, 5)]
+    public async Task SignUpAsync_SecretsManagerTrial_WithoutMatchingSecretsManagerPurchase_ThrowsBadRequest(
+        bool useSecretsManager, int additionalSeats, int? additionalSmSeats,
+        OrganizationSignup signup, SutProvider<CloudOrganizationSignUpCommand> sutProvider)
+    {
+        signup.Plan = PlanType.EnterpriseAnnually;
+        signup.UseSecretsManager = useSecretsManager;
+        signup.IsFromSecretsManagerTrial = true;
+        signup.AdditionalSeats = additionalSeats;
+        signup.AdditionalSmSeats = additionalSmSeats;
+        signup.AdditionalServiceAccounts = 0;
+        signup.AdditionalStorageGb = 0;
+        signup.PaymentMethodType = PaymentMethodType.Card;
+        signup.PremiumAccessAddon = false;
+        signup.IsFromProvider = false;
+        signup.UsePrivilegedControls = false;
+        signup.TrialLength = null;
+
+        sutProvider.GetDependency<IPricingClient>().GetPlanOrThrow(signup.Plan).Returns(MockPlans.Get(signup.Plan));
+
+        var exception = await Assert.ThrowsAsync<BadRequestException>(
+            () => sutProvider.Sut.SignUpOrganizationAsync(signup));
+        Assert.Contains(new InvalidSecretsManagerTrialError().Message, exception.Message);
+
+        await sutProvider.GetDependency<IOrganizationBillingService>().DidNotReceiveWithAnyArgs().Finalize(default);
+        await sutProvider.GetDependency<IOrganizationRepository>().DidNotReceiveWithAnyArgs().CreateAsync(default);
     }
 
     [Theory]

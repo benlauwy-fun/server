@@ -33,6 +33,7 @@ public class OrganizationSaleTests
         {
             IsFromProvider = false,
             IsFromSecretsManagerTrial = true,
+            UseSecretsManager = true,
             Coupons = ["USER_COUPON"]
         };
 
@@ -40,6 +41,25 @@ public class OrganizationSaleTests
 
         Assert.NotNull(sale.CustomerSetup);
         Assert.Equal(new[] { StripeConstants.CouponIDs.SecretsManagerStandalone }, sale.CustomerSetup.SystemCoupons);
+        Assert.Null(sale.CustomerSetup.DiscountCoupons);
+    }
+
+    [Fact]
+    public void From_WithSMTrialSignupWithoutSecretsManager_DoesNotUseSMCoupon()
+    {
+        var organization = new Organization();
+        var signup = new OrganizationSignup
+        {
+            IsFromProvider = false,
+            IsFromSecretsManagerTrial = true,
+            UseSecretsManager = false,
+            Coupons = null
+        };
+
+        var sale = OrganizationSale.From(organization, signup);
+
+        Assert.NotNull(sale.CustomerSetup);
+        Assert.Null(sale.CustomerSetup.SystemCoupons);
         Assert.Null(sale.CustomerSetup.DiscountCoupons);
     }
 
