@@ -560,6 +560,57 @@ public class CiphersControllerTests : IClassFixture<ApiApplicationFactory>, IAsy
         Assert.DoesNotContain(defaultCollectionId, collectionIds);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Put_CollectionMember_PasswordChangeKeptOnlyWithViewPassword(bool hidePasswords)
+    {
+        var (memberEmail, member) = await OrganizationTestHelpers.CreateNewUserWithAccountAsync(
+            _factory, _organization.Id, OrganizationUserType.User);
+        var collection = await OrganizationTestHelpers.CreateCollectionAsync(
+            _factory, _organization.Id, "Shared Logins",
+            users: [new CollectionAccessSelection { Id = member.Id, ReadOnly = false, HidePasswords = hidePasswords, Manage = false }]);
+
+        var storedData = JsonSerializer.Serialize(new
+        {
+            Name = ValidEncString,
+            Password = "2.stored-password",
+            Totp = "2.stored-totp",
+        });
+        var cipher = new Cipher { Type = CipherType.Login, OrganizationId = _organization.Id, Data = storedData };
+        await _cipherRepository.CreateAsync(cipher, [collection.Id]);
+
+        await _loginHelper.LoginAsync(memberEmail);
+        var response = await _client.PutAsJsonAsync($"ciphers/{cipher.Id}", new CipherRequestModel
+        {
+            Type = CipherType.Login,
+            OrganizationId = _organization.Id.ToString(),
+            Name = _mockEncryptedString,
+            Data = JsonSerializer.Serialize(new
+            {
+                Name = _mockEncryptedString,
+                Password = "2.new-password",
+                Totp = "2.new-totp",
+            }),
+        });
+
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        var saved = await _cipherRepository.GetByIdAsync(cipher.Id);
+        using var document = JsonDocument.Parse(saved!.Data);
+        var data = document.RootElement;
+        Assert.Equal(_mockEncryptedString, data.GetProperty("Name").GetString());
+        if (hidePasswords)
+        {
+            Assert.Equal("2.stored-password", data.GetProperty("Password").GetString());
+            Assert.Equal("2.stored-totp", data.GetProperty("Totp").GetString());
+        }
+        else
+        {
+            Assert.Equal("2.new-password", data.GetProperty("Password").GetString());
+            Assert.Equal("2.new-totp", data.GetProperty("Totp").GetString());
+        }
+    }
+
     /// <summary>
     /// Creates the acting member with the given role, a second member who owns a default user collection
     /// ("My Items") containing an org-owned cipher, and a shared collection.

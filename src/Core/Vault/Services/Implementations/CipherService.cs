@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using System.Text.Json.Nodes;
 using Bit.Core.AdminConsole.AbilitiesCache;
 using Bit.Core.AdminConsole.Entities;
 using Bit.Core.AdminConsole.OrganizationFeatures.Policies;
@@ -136,6 +137,10 @@ public class CipherService : ICipherService
         else
         {
             ValidateCipherLastKnownRevisionDate(cipher, lastKnownRevisionDate);
+            if (!skipPermissionCheck)
+            {
+                await PreserveHiddenSecretsForHidePasswordsUserAsync(cipher);
+            }
             cipher.RevisionDate = DateTime.UtcNow;
             await _cipherRepository.ReplaceAsync(cipher);
             await _eventService.LogCipherEventAsync(cipher, Bit.Core.Enums.EventType.Cipher_Updated);
@@ -204,6 +209,10 @@ public class CipherService : ICipherService
             ValidateCipherLastKnownRevisionDate(cipher, lastKnownRevisionDate);
             cipher.RevisionDate = DateTime.UtcNow;
             await ValidateChangeInCollectionsAsync(cipher, collectionIds, savingUserId);
+            if (!skipPermissionCheck)
+            {
+                await PreserveHiddenSecretsForHidePasswordsUserAsync(cipher);
+            }
             await _cipherRepository.ReplaceAsync(cipher);
             await _eventService.LogCipherEventAsync(cipher, Bit.Core.Enums.EventType.Cipher_Updated);
 
@@ -990,6 +999,134 @@ public class CipherService : ICipherService
         orgAdmin
             ? _cipherLeaseGate.EnsureCanMutateAsAdminAsync(userId, cipher)
             : _cipherLeaseGate.EnsureCanMutateAsync(userId, cipher);
+
+    private static readonly string[] _loginSecretProperties =
+    [
+        nameof(CipherLoginData.Password),
+        nameof(CipherLoginData.PasswordRevisionDate),
+        nameof(CipherLoginData.Totp),
+        nameof(CipherLoginData.Fido2Credentials),
+    ];
+
+    /// <summary>
+    /// A member without view-password ("can edit, hide passwords") may edit an organization cipher but must not
+    /// replace what they are not allowed to see, so the stored secrets are carried over into the new data.
+    /// </summary>
+    private async Task PreserveHiddenSecretsForHidePasswordsUserAsync(Cipher cipher)
+    {
+        var existingCipher = await _cipherRepository.GetByIdAsync(cipher.Id);
+        if (existingCipher?.OrganizationId == null)
+        {
+            return;
+        }
+
+        var permissions = await _getCipherPermissionsForUserQuery.GetByOrganization(existingCipher.OrganizationId.Value);
+        if (permissions.TryGetValue(existingCipher.Id, out var permission) && permission.Edit && permission.ViewPassword)
+        {
+            return;
+        }
+
+        if ((existingCipher.Key == null) != (cipher.Key == null))
+        {
+            throw new BadRequestException("You do not have permission to add or remove cipher key encryption.");
+        }
+
+        if (existingCipher.Type != cipher.Type)
+        {
+            throw new BadRequestException("You do not have permission to change the type of this item.");
+        }
+
+        // The server cannot merge fields inside an SDK-encrypted blob.
+        if (existingCipher.IsDataBlobEncrypted() || cipher.IsDataBlobEncrypted())
+        {
+            throw new BadRequestException("You do not have permission to edit this item's hidden data.");
+        }
+
+        cipher.Data = MergeHiddenSecrets(existingCipher, cipher.Data);
+    }
+
+    private static string MergeHiddenSecrets(Cipher existingCipher, string newData)
+    {
+        var existingObject = ParseCipherDataObject(existingCipher.Data);
+        var newObject = ParseCipherDataObject(newData);
+
+        var preserved = existingCipher.Type == CipherType.Login
+            ? _loginSecretProperties.Append(nameof(CipherData.PasswordHistory))
+            : [nameof(CipherData.PasswordHistory)];
+        foreach (var property in preserved)
+        {
+            newObject.Remove(property);
+            if (existingObject.TryGetPropertyValue(property, out var value) && value != null)
+            {
+                newObject[property] = value.DeepClone();
+            }
+        }
+
+        var fields = new JsonArray();
+        foreach (var field in GetFieldNodes(newObject).Where(f => GetFieldType(f) is { } type && type != FieldType.Hidden))
+        {
+            fields.Add(field.DeepClone());
+        }
+        foreach (var field in GetFieldNodes(existingObject).Where(f => GetFieldType(f) == FieldType.Hidden))
+        {
+            fields.Add(field.DeepClone());
+        }
+
+        newObject.Remove(nameof(CipherData.Fields));
+        if (fields.Count > 0)
+        {
+            newObject[nameof(CipherData.Fields)] = fields;
+        }
+
+        return newObject.ToJsonString();
+    }
+
+    private static JsonObject ParseCipherDataObject(string data)
+    {
+        try
+        {
+            // Case-insensitive so a differently-cased duplicate ("password") cannot slip past the merge.
+            var node = JsonNode.Parse(data, new JsonNodeOptions { PropertyNameCaseInsensitive = true });
+            if (node is JsonObject obj)
+            {
+                // Force materialization so duplicate keys surface here.
+                _ = obj.Count;
+                return obj;
+            }
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException)
+        {
+        }
+
+        throw new BadRequestException("Invalid cipher data.");
+    }
+
+    private static IEnumerable<JsonNode> GetFieldNodes(JsonObject data) =>
+        data.TryGetPropertyValue(nameof(CipherData.Fields), out var fields) && fields is JsonArray array
+            ? array.OfType<JsonNode>()
+            : [];
+
+    private static FieldType? GetFieldType(JsonNode field)
+    {
+        if (field is not JsonObject obj ||
+            !obj.TryGetPropertyValue(nameof(CipherFieldData.Type), out var typeNode) ||
+            typeNode is not JsonValue typeValue)
+        {
+            return null;
+        }
+
+        if (typeValue.TryGetValue<int>(out var number))
+        {
+            return (FieldType)number;
+        }
+
+        if (typeValue.TryGetValue<string>(out var text) && Enum.TryParse<FieldType>(text, true, out var parsed))
+        {
+            return parsed;
+        }
+
+        return null;
+    }
 
     private async Task<bool> UserCanEditAsync(Cipher cipher, Guid userId)
     {
