@@ -1,5 +1,4 @@
 ﻿using Bit.Core.AdminConsole.Models.Data;
-using Bit.Core.AdminConsole.Models.Mail.Mailer.MemberEmailChanged;
 using Bit.Core.AdminConsole.OrganizationFeatures.OrganizationDomains;
 using Bit.Core.AdminConsole.OrganizationFeatures.OrganizationUsers.Interfaces;
 using Bit.Core.AdminConsole.OrganizationFeatures.OrganizationUsers.UpdateUser.v2;
@@ -15,7 +14,6 @@ using Bit.Core.Exceptions;
 using Bit.Core.Models;
 using Bit.Core.Models.Data;
 using Bit.Core.OrganizationFeatures.OrganizationSubscriptions.Interface;
-using Bit.Core.Platform.Mail.Mailer;
 using Bit.Core.Platform.Push;
 using Bit.Core.Repositories;
 using Bit.Core.Services;
@@ -34,7 +32,7 @@ public class UpdateOrganizationUserCommandTests
 {
     [Theory]
     [BitAutoData]
-    public async Task UpdateUserAsync_WhenEmailChanging_LoadsUserAndCallsChangeEmail(
+    public async Task UpdateUserAsync_WhenEmailChanging_RequestsConfirmationWithoutChangingEmail(
         SutProvider<UpdateOrganizationUserCommand> sutProvider,
         Organization organization,
         [OrganizationUser(OrganizationUserStatusType.Confirmed, OrganizationUserType.User)] OrganizationUser organizationUser)
@@ -53,17 +51,19 @@ public class UpdateOrganizationUserCommandTests
         await sutProvider.GetDependency<IUserRepository>()
             .Received(1)
             .GetByIdAsync(organizationUser.UserId!.Value);
-        await sutProvider.GetDependency<IChangeEmailCommand>()
+        await sutProvider.GetDependency<IOrganizationUserEmailChangeCommand>()
             .Received(1)
-            .ChangeEmailAsync(userToUpdate, "new@claimed.example.com");
-        await sutProvider.GetDependency<IPushNotificationService>()
-            .Received(1)
-            .PushAsync(Arg.Is<PushNotification<UserPushNotification>>(n => n.Type == PushType.SyncSettings && n.TargetId == userToUpdate.Id));
+            .RequestAsync(userToUpdate, organizationUser.OrganizationId, "new@claimed.example.com");
+        Assert.Equal("old@claimed.example.com", userToUpdate.Email);
+        await sutProvider.GetDependency<IUserRepository>()
+            .DidNotReceiveWithAnyArgs()
+            .ReplaceAsync(Arg.Any<User>());
         await sutProvider.GetDependency<IOrganizationUserRepository>()
             .Received(1)
             .ReplaceAsync(organizationUser, Arg.Any<IEnumerable<CollectionAccessSelection>>());
+        // The change is not applied yet, so it is not logged as one.
         await sutProvider.GetDependency<IEventService>()
-            .Received(1)
+            .DidNotReceive()
             .LogOrganizationUserEventAsync(organizationUser, EventType.OrganizationUser_AdminChangedEmail);
         await sutProvider.GetDependency<IEventService>()
             .Received(1)
@@ -331,31 +331,6 @@ public class UpdateOrganizationUserCommandTests
 
     [Theory]
     [BitAutoData]
-    public async Task UpdateUserAsync_WhenEmailChanged_NotifiesMemberAtPreviousEmail(
-        SutProvider<UpdateOrganizationUserCommand> sutProvider,
-        Organization organization,
-        [OrganizationUser(OrganizationUserStatusType.Confirmed, OrganizationUserType.User)] OrganizationUser organizationUser)
-    {
-        organizationUser.UserId = Guid.NewGuid();
-        var userToUpdate = new User { Id = organizationUser.UserId!.Value, Email = "old@claimed.example.com" };
-        var request = Setup(sutProvider, organization, organizationUser, newEmail: "new@claimed.example.com");
-
-        sutProvider.GetDependency<IUserRepository>()
-            .GetByIdAsync(organizationUser.UserId!.Value)
-            .Returns(userToUpdate);
-
-        var result = await sutProvider.Sut.UpdateUserAsync(request);
-
-        Assert.True(result.IsSuccess);
-        await sutProvider.GetDependency<IMailer>()
-            .Received(1)
-            .SendEmail(Arg.Is<MemberEmailChangedNotificationMail>(mail =>
-                mail.ToEmails.Contains("old@claimed.example.com")
-                && mail.View.NewEmail == "new@claimed.example.com"));
-    }
-
-    [Theory]
-    [BitAutoData]
     public async Task UpdateUserAsync_WhenNoEmailRequested_DoesNotLoadUserOrChangeEmail(
         SutProvider<UpdateOrganizationUserCommand> sutProvider,
         Organization organization,
@@ -369,9 +344,9 @@ public class UpdateOrganizationUserCommandTests
         await sutProvider.GetDependency<IUserRepository>()
             .DidNotReceiveWithAnyArgs()
             .GetByIdAsync(Arg.Any<Guid>());
-        await sutProvider.GetDependency<IChangeEmailCommand>()
+        await sutProvider.GetDependency<IOrganizationUserEmailChangeCommand>()
             .DidNotReceiveWithAnyArgs()
-            .ChangeEmailAsync(Arg.Any<User>(), Arg.Any<string>());
+            .RequestAsync(Arg.Any<User>(), Arg.Any<Guid>(), Arg.Any<string>());
         await sutProvider.GetDependency<IPushNotificationService>()
             .DidNotReceiveWithAnyArgs()
             .PushAsync(Arg.Any<PushNotification<UserPushNotification>>());
@@ -415,15 +390,12 @@ public class UpdateOrganizationUserCommandTests
         var result = await sutProvider.Sut.UpdateUserAsync(request);
 
         Assert.True(result.IsSuccess);
-        await sutProvider.GetDependency<IChangeEmailCommand>()
+        await sutProvider.GetDependency<IOrganizationUserEmailChangeCommand>()
             .DidNotReceiveWithAnyArgs()
-            .ChangeEmailAsync(Arg.Any<User>(), Arg.Any<string>());
+            .RequestAsync(Arg.Any<User>(), Arg.Any<Guid>(), Arg.Any<string>());
         await sutProvider.GetDependency<IPushNotificationService>()
             .DidNotReceiveWithAnyArgs()
             .PushAsync(Arg.Any<PushNotification<UserPushNotification>>());
-        await sutProvider.GetDependency<IMailer>()
-            .DidNotReceiveWithAnyArgs()
-            .SendEmail<MemberEmailChangedNotificationView>(default);
     }
 
     [Theory]
@@ -444,8 +416,8 @@ public class UpdateOrganizationUserCommandTests
         sutProvider.GetDependency<IUserRepository>()
             .GetByIdAsync(organizationUser.UserId!.Value)
             .Returns(userToUpdate);
-        sutProvider.GetDependency<IChangeEmailCommand>()
-            .ChangeEmailAsync(userToUpdate, "new@claimed.example.com")
+        sutProvider.GetDependency<IOrganizationUserEmailChangeCommand>()
+            .RequestAsync(userToUpdate, organizationUser.OrganizationId, "new@claimed.example.com")
             .ThrowsAsync(new BadRequestException(thrownMessage));
 
         var result = await sutProvider.Sut.UpdateUserAsync(request);
@@ -465,9 +437,6 @@ public class UpdateOrganizationUserCommandTests
         await sutProvider.GetDependency<IPushNotificationService>()
             .DidNotReceiveWithAnyArgs()
             .PushAsync(Arg.Any<PushNotification<UserPushNotification>>());
-        await sutProvider.GetDependency<IMailer>()
-            .DidNotReceiveWithAnyArgs()
-            .SendEmail<MemberEmailChangedNotificationView>(default);
     }
 
     [Theory, BitAutoData]
@@ -483,8 +452,8 @@ public class UpdateOrganizationUserCommandTests
         sutProvider.GetDependency<IUserRepository>()
             .GetByIdAsync(organizationUser.UserId!.Value)
             .Returns(userToUpdate);
-        sutProvider.GetDependency<IChangeEmailCommand>()
-            .ChangeEmailAsync(userToUpdate, "new@claimed.example.com")
+        sutProvider.GetDependency<IOrganizationUserEmailChangeCommand>()
+            .RequestAsync(userToUpdate, organizationUser.OrganizationId, "new@claimed.example.com")
             .ThrowsAsync(new BadRequestException(new EmailClaimedByOrganizationError().Message));
 
         var result = await sutProvider.Sut.UpdateUserAsync(request);
@@ -507,8 +476,8 @@ public class UpdateOrganizationUserCommandTests
         sutProvider.GetDependency<IUserRepository>()
             .GetByIdAsync(organizationUser.UserId!.Value)
             .Returns(userToUpdate);
-        sutProvider.GetDependency<IChangeEmailCommand>()
-            .ChangeEmailAsync(userToUpdate, "new@claimed.example.com")
+        sutProvider.GetDependency<IOrganizationUserEmailChangeCommand>()
+            .RequestAsync(userToUpdate, organizationUser.OrganizationId, "new@claimed.example.com")
             .ThrowsAsync(new BadRequestException(new EmailNotOnVerifiedDomainError().Message));
 
         var result = await sutProvider.Sut.UpdateUserAsync(request);
@@ -544,12 +513,9 @@ public class UpdateOrganizationUserCommandTests
             .Received(1)
             .PushAsync(Arg.Is<PushNotification<UserPushNotification>>(n => n.Type == PushType.SyncSettings && n.TargetId == userToUpdate.Id));
         // A name-only change never touches the email command.
-        await sutProvider.GetDependency<IChangeEmailCommand>()
+        await sutProvider.GetDependency<IOrganizationUserEmailChangeCommand>()
             .DidNotReceiveWithAnyArgs()
-            .ChangeEmailAsync(Arg.Any<User>(), Arg.Any<string>());
-        await sutProvider.GetDependency<IMailer>()
-            .DidNotReceiveWithAnyArgs()
-            .SendEmail<MemberEmailChangedNotificationView>(default);
+            .RequestAsync(Arg.Any<User>(), Arg.Any<Guid>(), Arg.Any<string>());
     }
 
     [Theory]
@@ -624,7 +590,7 @@ public class UpdateOrganizationUserCommandTests
 
     [Theory]
     [BitAutoData]
-    public async Task UpdateUserAsync_WhenNameAndEmailChanging_WritesAccountOnceViaChangeEmailAndPushesOnce(
+    public async Task UpdateUserAsync_WhenNameAndEmailChanging_PersistsNameAndRequestsEmailConfirmation(
         SutProvider<UpdateOrganizationUserCommand> sutProvider,
         Organization organization,
         [OrganizationUser(OrganizationUserStatusType.Confirmed, OrganizationUserType.User)] OrganizationUser organizationUser)
@@ -642,21 +608,16 @@ public class UpdateOrganizationUserCommandTests
 
         Assert.True(result.IsSuccess);
         Assert.Equal("New Name", userToUpdate.Name);
-        // The email command persists the account (name included); we must not also call ReplaceAsync directly.
-        await sutProvider.GetDependency<IChangeEmailCommand>()
+        Assert.Equal("old@claimed.example.com", userToUpdate.Email);
+        await sutProvider.GetDependency<IOrganizationUserEmailChangeCommand>()
             .Received(1)
-            .ChangeEmailAsync(userToUpdate, "new@claimed.example.com");
+            .RequestAsync(userToUpdate, organizationUser.OrganizationId, "new@claimed.example.com");
         await sutProvider.GetDependency<IUserRepository>()
-            .DidNotReceiveWithAnyArgs()
-            .ReplaceAsync(Arg.Any<User>());
+            .Received(1)
+            .ReplaceAsync(userToUpdate);
         await sutProvider.GetDependency<IPushNotificationService>()
             .Received(1)
             .PushAsync(Arg.Is<PushNotification<UserPushNotification>>(n => n.Type == PushType.SyncSettings && n.TargetId == userToUpdate.Id));
-        await sutProvider.GetDependency<IMailer>()
-            .Received(1)
-            .SendEmail(Arg.Is<MemberEmailChangedNotificationMail>(mail =>
-                mail.ToEmails.Contains("old@claimed.example.com")
-                && mail.View.NewEmail == "new@claimed.example.com"));
     }
 
     [Theory]

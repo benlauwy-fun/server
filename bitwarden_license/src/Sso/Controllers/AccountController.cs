@@ -692,7 +692,13 @@ public class AccountController : Controller
             // authenticated with the org's SSO provider before now (otherwise we wouldn't be auto-provisioning them).
             // We've verified that the user is Accepted or Confirmed, so we can create an SsoUser link and proceed
             // with authentication.
-            await CreateSsoUserRecordAsync(providerUserId, guaranteedExistingUser.Id, organization.Id, guaranteedOrgUser);
+            if (string.IsNullOrWhiteSpace(userIdentifier))
+            {
+                await EnsureEmailMatchedUserCanBeLinkedAsync(guaranteedExistingUser, organization, claims, email);
+            }
+
+            await CreateSsoUserRecordAsync(providerUserId, guaranteedExistingUser.Id, organization.Id, guaranteedOrgUser,
+                replaceExistingLink: !string.IsNullOrWhiteSpace(userIdentifier));
 
             return (guaranteedExistingUser, organization, guaranteedOrgUser);
         }
@@ -1131,11 +1137,67 @@ public class AccountController : Controller
     }
 #nullable restore
 
+    /// <summary>
+    /// An email claim alone does not prove that the external identity owns the matched Bitwarden account. Refuses a
+    /// link unless the identity provider marked that email as verified or the email is on a domain the organization
+    /// has verified, and refuses to replace an existing SSO link for the organization. Members can still link through
+    /// the signed-in manual linking flow.
+    /// </summary>
+    private async Task EnsureEmailMatchedUserCanBeLinkedAsync(User user, Organization organization,
+        IEnumerable<Claim> claims, string? email)
+    {
+        // Check email trust first so an unproven claim cannot reveal whether the member already has a link.
+        if (!IsEmailVerifiedByIdentityProvider(claims, email) &&
+            !await IsEmailOnVerifiedOrganizationDomainAsync(organization.Id, email))
+        {
+            throw new Exception(_i18nService.T("SsoEmailNotVerified"));
+        }
+
+        var existingSsoUser = await _ssoUserRepository.GetByUserIdOrganizationIdAsync(organization.Id, user.Id);
+        if (existingSsoUser != null)
+        {
+            throw new Exception(_i18nService.T("SsoUserAlreadyLinkedToAnotherIdentity"));
+        }
+    }
+
+    /// <summary>
+    /// OIDC <c>email_verified</c> only vouches for the standard <c>email</c> claim (mapped to <see cref="ClaimTypes.Email"/>
+    /// when inbound claim mapping is on), so it counts only when that claim is the email used to find the account.
+    /// </summary>
+    private static bool IsEmailVerifiedByIdentityProvider(IEnumerable<Claim> claims, string? email)
+    {
+        var claimList = claims.ToList();
+        var emailIsStandardClaim = !string.IsNullOrWhiteSpace(email) && claimList.Any(c =>
+            c.Type is JwtClaimTypes.Email or ClaimTypes.Email
+            && string.Equals(c.Value, email, StringComparison.OrdinalIgnoreCase));
+
+        return emailIsStandardClaim && claimList.Any(c => c.Type == JwtClaimTypes.EmailVerified
+                                                          && bool.TryParse(c.Value, out var verified)
+                                                          && verified);
+    }
+
+    private async Task<bool> IsEmailOnVerifiedOrganizationDomainAsync(Guid organizationId, string? email)
+    {
+        var emailDomain = string.IsNullOrWhiteSpace(email) ? null : CoreHelpers.GetEmailDomain(email);
+        if (string.IsNullOrWhiteSpace(emailDomain))
+        {
+            return false;
+        }
+
+        var verifiedDomains = await _organizationDomainRepository.GetVerifiedDomainsByOrganizationIdsAsync([organizationId]);
+        return verifiedDomains.Any(d => string.Equals(d.DomainName, emailDomain, StringComparison.OrdinalIgnoreCase));
+    }
+
     private async Task CreateSsoUserRecordAsync(string providerUserId, Guid userId, Guid orgId,
-        OrganizationUser orgUser)
+        OrganizationUser orgUser, bool replaceExistingLink = true)
     {
         // Delete existing SsoUser (if any) - avoids error if providerId has changed and the sso link is stale
         var existingSsoUser = await _ssoUserRepository.GetByUserIdOrganizationIdAsync(orgId, userId);
+        if (existingSsoUser != null && !replaceExistingLink)
+        {
+            throw new Exception(_i18nService.T("SsoUserAlreadyLinkedToAnotherIdentity"));
+        }
+
         if (existingSsoUser != null)
         {
             await _ssoUserRepository.DeleteAsync(userId, orgId);

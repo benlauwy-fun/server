@@ -1,5 +1,4 @@
-﻿using Bit.Core.AdminConsole.Models.Mail.Mailer.MemberEmailChanged;
-using Bit.Core.AdminConsole.OrganizationFeatures.OrganizationDomains;
+﻿using Bit.Core.AdminConsole.OrganizationFeatures.OrganizationDomains;
 using Bit.Core.AdminConsole.OrganizationFeatures.OrganizationUsers.Interfaces;
 using Bit.Core.AdminConsole.OrganizationFeatures.Policies;
 using Bit.Core.AdminConsole.OrganizationFeatures.Policies.PolicyRequirements;
@@ -13,12 +12,10 @@ using Bit.Core.Enums;
 using Bit.Core.Exceptions;
 using Bit.Core.Models.Business;
 using Bit.Core.OrganizationFeatures.OrganizationSubscriptions.Interface;
-using Bit.Core.Platform.Mail.Mailer;
 using Bit.Core.Platform.Push;
 using Bit.Core.Repositories;
 using Bit.Core.Services;
 using Bit.Core.Settings;
-using Microsoft.Extensions.Logging;
 using OneOf.Types;
 using CommandError = Bit.Core.AdminConsole.Utilities.v2.Error;
 
@@ -36,11 +33,9 @@ public class UpdateOrganizationUserCommand(
     ICollectionRepository collectionRepository,
     IPolicyRequirementQuery policyRequirementQuery,
     IUserRepository userRepository,
-    IChangeEmailCommand changeEmailCommand,
+    IOrganizationUserEmailChangeCommand organizationUserEmailChangeCommand,
     IPushNotificationService pushNotificationService,
-    IMailer mailer,
-    TimeProvider timeProvider,
-    ILogger<UpdateOrganizationUserCommand> logger)
+    TimeProvider timeProvider)
     : IUpdateOrganizationUserCommand
 {
     public async Task<CommandResult> UpdateUserAsync(UpdateOrganizationUserRequest request)
@@ -119,29 +114,22 @@ public class UpdateOrganizationUserCommand(
         {
             var userToUpdate = request.UserToUpdate;
 
+            // The email only changes once the member confirms from the new address; see IOrganizationUserEmailChangeCommand.
+            if (request.IsEmailChanged())
+            {
+                await organizationUserEmailChangeCommand.RequestAsync(userToUpdate, organizationUser.OrganizationId, request.NewEmail!);
+            }
+
             if (request.IsNameChanged())
             {
                 userToUpdate.Name = request.NewName;
-            }
-
-            if (request.IsEmailChanged())
-            {
-                var previousEmail = request.UserToUpdate.Email;
-
-                // ChangeEmailAsync persists the account (including any name change above) and syncs Stripe.
-                await changeEmailCommand.ChangeEmailAsync(request.UserToUpdate, request.NewEmail!);
-
-                await TrySendEmailChangedNotificationAsync(previousEmail, request);
-                await eventService.LogOrganizationUserEventAsync(organizationUser, EventType.OrganizationUser_AdminChangedEmail);
-            }
-            else
-            {
                 userToUpdate.RevisionDate = userToUpdate.AccountRevisionDate = timeProvider.GetUtcNow().UtcDateTime;
                 await userRepository.ReplaceAsync(userToUpdate);
+
+                // Notify the member's devices that their account state changed so clients re-sync.
+                await pushNotificationService.PushSyncSettingsAsync(userToUpdate.Id);
             }
 
-            // Notify the member's devices that their account state changed so clients re-sync.
-            await pushNotificationService.PushSyncSettingsAsync(userToUpdate.Id);
             return null;
         }
         catch (BadRequestException ex)
@@ -158,22 +146,6 @@ public class UpdateOrganizationUserCommand(
         var msg when msg == new EmailNotOnVerifiedDomainError().Message => new NewEmailDomainNotClaimedError(),
         _ => new EmailChangeFailedError(ex.Message)
     };
-
-    private async Task TrySendEmailChangedNotificationAsync(string previousEmail, UpdateOrganizationUserRequest request)
-    {
-        try
-        {
-            await mailer.SendEmail(new MemberEmailChangedNotificationMail
-            {
-                ToEmails = [previousEmail],
-                View = new MemberEmailChangedNotificationView { NewEmail = request.NewEmail! }
-            });
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Failed to send member email-change notification for organization user {OrganizationUserId}.", request.OrganizationUserToUpdate.Id);
-        }
-    }
 
     private async Task<CommandError?> TryEnablingSecretsManagerAsync(UpdateOrganizationUserRequest request)
     {

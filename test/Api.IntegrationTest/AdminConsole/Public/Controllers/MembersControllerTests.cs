@@ -458,9 +458,10 @@ public class MembersControllerTests : IClassFixture<ApiApplicationFactory>, IAsy
     }
 
     [Fact]
-    public async Task Put_ClaimedMemberWithoutMasterPassword_EmailChangeSucceeds()
+    public async Task Put_ClaimedMemberWithoutMasterPassword_EmailChangeWaitsForMemberConfirmation()
     {
         var (member, domain) = await CreateClaimedMemberWithoutMasterPasswordAsync();
+        var originalEmail = (await _factory.GetService<IUserRepository>().GetByIdAsync(member.UserId!.Value))!.Email;
         var newEmail = $"new-{Guid.NewGuid()}@{domain}";
 
         var request = new MemberUpdateRequestModel
@@ -481,7 +482,7 @@ public class MembersControllerTests : IClassFixture<ApiApplicationFactory>, IAsy
         var userRepository = _factory.GetService<IUserRepository>();
         var updatedUser = await userRepository.GetByIdAsync(updatedOrgUser.UserId!.Value);
         Assert.NotNull(updatedUser);
-        Assert.Equal(newEmail, updatedUser.Email);
+        Assert.Equal(originalEmail, updatedUser.Email);
     }
 
     [Fact]

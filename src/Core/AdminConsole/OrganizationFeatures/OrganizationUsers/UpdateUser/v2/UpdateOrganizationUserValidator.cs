@@ -157,6 +157,17 @@ public class UpdateOrganizationUserValidator(
             return new MemberHasMasterPasswordError();
         }
 
+        // The member could not confirm the change, so reject it before any seats are bought.
+        if (isEmailChanging && request.UserToUpdate!.UsesKeyConnector)
+        {
+            return new MemberUsesKeyConnectorError();
+        }
+
+        if (isEmailChanging && organizationUser.Status == OrganizationUserStatusType.Revoked)
+        {
+            return new MemberRevokedError();
+        }
+
         var claimedStatus = await getOrganizationUsersClaimedStatusQuery.GetUsersOrganizationClaimedStatusAsync(request.Organization.Id, [organizationUser.Id]);
         if (!(claimedStatus.TryGetValue(organizationUser.Id, out var isClaimed) && isClaimed))
         {

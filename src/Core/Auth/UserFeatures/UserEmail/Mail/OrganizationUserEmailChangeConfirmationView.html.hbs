@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Confirm your new Bitwarden account email</title>
+  </head>
+  <body style="margin:0;padding:24px;background-color:#e6e9ef;font-family:Helvetica,Arial,sans-serif;color:#1b2029;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background-color:#ffffff;border-radius:4px;">
+      <tr>
+        <td style="padding:24px;">
+          <p style="font-size:16px;line-height:24px;margin:0 0 16px;">An admin of your organization asked to change your Bitwarden account email to <b>{{NewEmail}}</b>.</p>
+          <p style="font-size:16px;line-height:24px;margin:0 0 16px;">Your email does not change until you confirm. Log in to Bitwarden with your current account, then select the button below.</p>
+          <p style="margin:0 0 24px;">
+            <a href="{{ConfirmUrl}}" style="display:inline-block;padding:10px 20px;background-color:#175ddc;color:#ffffff;text-decoration:none;border-radius:4px;font-size:16px;">Confirm email change</a>
+          </p>
+          <p style="font-size:14px;line-height:20px;margin:0;color:#5a6d91;">The link expires in 5 days. If you did not expect this change, do not open the link and contact your admin.</p>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:16px 24px;font-size:12px;color:#5a6d91;">&copy; {{CurrentYear}} Bitwarden Inc.</td>
+      </tr>
+    </table>
+  </body>
+</html>

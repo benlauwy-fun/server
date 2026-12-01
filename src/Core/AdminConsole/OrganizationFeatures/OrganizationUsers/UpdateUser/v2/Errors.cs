@@ -21,6 +21,10 @@ public abstract record EmailValidationError(string Message, string Type) : BadRe
 
 public record MemberHasMasterPasswordError()
     : EmailValidationError("Cannot change the email of a member who has a master password.", "member_has_master_password");
+public record MemberUsesKeyConnectorError()
+    : EmailValidationError("Cannot change the email of a member who uses Key Connector.", "member_uses_key_connector");
+public record MemberRevokedError()
+    : EmailValidationError("Cannot change the email of a revoked member.", "member_revoked");
 public record MemberNotClaimedError()
     : EmailValidationError("Cannot change the email of a member who is not claimed by the organization.", "member_not_claimed");
 public record NewEmailDomainNotClaimedError()

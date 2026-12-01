@@ -59,6 +59,7 @@ public static class UserServiceCollectionExtensions
     {
         services.AddScoped<IChangeEmailCommand, ChangeEmailCommand>();
         services.AddScoped<ISelfServiceChangeEmailCommand, SelfServiceChangeEmailCommand>();
+        services.TryAddScoped<IOrganizationUserEmailChangeCommand, OrganizationUserEmailChangeCommand>();
     }
 
     private static void AddUserApiKeyCommands(this IServiceCollection services)

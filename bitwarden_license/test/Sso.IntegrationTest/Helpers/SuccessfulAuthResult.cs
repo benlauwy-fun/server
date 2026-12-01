@@ -27,9 +27,10 @@ internal static class MockSuccessfulAuthResult
             string? email,
             string? name = null,
             string? acrValue = null,
-            string? userIdentifier = null)
+            string? userIdentifier = null,
+            bool? emailVerified = null)
     {
-        return Build(organizationId.ToString(), providerUserId, email, name, acrValue, userIdentifier);
+        return Build(organizationId.ToString(), providerUserId, email, name, acrValue, userIdentifier, emailVerified);
     }
 
     /// <summary>
@@ -42,9 +43,15 @@ internal static class MockSuccessfulAuthResult
             string? email,
             string? name = null,
             string? acrValue = null,
-            string? userIdentifier = null)
+            string? userIdentifier = null,
+            bool? emailVerified = null)
     {
         var claims = new List<Claim>();
+
+        if (emailVerified.HasValue)
+        {
+            claims.Add(new Claim(JwtClaimTypes.EmailVerified, emailVerified.Value ? "true" : "false", ClaimValueTypes.Boolean));
+        }
 
         if (!string.IsNullOrEmpty(email))
         {

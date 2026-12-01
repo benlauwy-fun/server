@@ -78,6 +78,8 @@ public class SsoTestDataBuilder
     private bool? _rsa15DeprecationFlagEnabled;
     private int _rsa15DeprecationEmailCooldownInDays = 7;
     private bool _mockMailer = false;
+    private bool? _emailVerifiedClaim;
+    private bool _includeVerifiedOrganizationDomain = false;
     private IMailDeliveryService? _mailDeliveryService;
 
     public SsoTestDataBuilder WithOrganization(Action<Organization> configure)
@@ -135,6 +137,24 @@ public class SsoTestDataBuilder
     /// </summary>
     /// <param name="key">The fully qualified setting name, using <c>:</c> between sections.</param>
     /// <param name="value">The value of the setting.</param>
+    /// <summary>
+    /// Adds an <c>email_verified</c> claim with the given value to the external login.
+    /// </summary>
+    public SsoTestDataBuilder WithEmailVerifiedClaim(bool emailVerified = true)
+    {
+        _emailVerifiedClaim = emailVerified;
+        return this;
+    }
+
+    /// <summary>
+    /// Has the organization verify the domain of the email claim.
+    /// </summary>
+    public SsoTestDataBuilder WithVerifiedOrganizationDomain()
+    {
+        _includeVerifiedOrganizationDomain = true;
+        return this;
+    }
+
     public SsoTestDataBuilder WithConfiguration(string key, string? value)
     {
         _configuration[key] = value;
@@ -354,7 +374,8 @@ public class SsoTestDataBuilder
                         userEmail,
                         userName,
                         acrValue: null,
-                        _manualLinkingToken is null ? _userIdentifier : $"{user!.Id},{_manualLinkingToken}"));
+                        _manualLinkingToken is null ? _userIdentifier : $"{user!.Id},{_manualLinkingToken}",
+                        _emailVerifiedClaim));
             }
             else
             {
@@ -514,6 +535,18 @@ public class SsoTestDataBuilder
 
         var orgRepo = factory.Services.GetRequiredService<IOrganizationRepository>();
         organization = await orgRepo.CreateAsync(organization);
+
+        if (_includeVerifiedOrganizationDomain && userEmail is not null)
+        {
+            var domain = new OrganizationDomain
+            {
+                OrganizationId = organization.Id,
+                DomainName = userEmail.Split('@')[1],
+                Txt = "bw-test"
+            };
+            domain.SetVerifiedDate();
+            await factory.Services.GetRequiredService<IOrganizationDomainRepository>().CreateAsync(domain);
+        }
 
         // 3. Create User with defaults (using pre-generated values)
         if (_includeUser)
