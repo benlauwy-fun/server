@@ -980,15 +980,15 @@ public class PatchGroupCommandTests
 
     [Theory]
     [BitAutoData]
-    public async Task PatchGroup_AddListMembers_LogsEventsOnlyForMembersMissingFromPrimary(
+    public async Task PatchGroup_AddListMembers_LogsEventsOnlyForNewMembersInOrganization(
         Organization organization, Group group, ICollection<Guid> existingMembers,
-        OrganizationUser newOrgUser, OrganizationUser otherOrgUser)
+        OrganizationUser newOrgUser, OrganizationUser otherOrgUser, Guid laggingMember)
     {
         var sutProvider = SetupSutProvider();
         group.OrganizationId = organization.Id;
         newOrgUser.OrganizationId = organization.Id;
         var alreadyMember = existingMembers.First();
-        List<Guid> userIds = [newOrgUser.Id, otherOrgUser.Id, alreadyMember];
+        List<Guid> userIds = [newOrgUser.Id, otherOrgUser.Id, alreadyMember, laggingMember];
 
         sutProvider.GetDependency<IGroupRepository>()
             .GetManyUserIdsByIdAsync(group.Id, true)
@@ -996,10 +996,11 @@ public class PatchGroupCommandTests
         // The primary also lists a member the replica has not caught up with yet.
         sutProvider.GetDependency<IGroupRepository>()
             .GetManyUserIdsByIdAsync(group.Id)
-            .Returns(existingMembers.Append(otherOrgUser.Id).ToList());
+            .Returns(existingMembers.Append(laggingMember).ToList());
         sutProvider.GetDependency<IOrganizationUserRepository>()
-            .GetManyAsync(Arg.Is<IEnumerable<Guid>>(ids => ids.Single() == newOrgUser.Id))
-            .Returns([newOrgUser]);
+            .GetManyAsync(Arg.Is<IEnumerable<Guid>>(ids =>
+                ids.ToHashSet().SetEquals(new[] { newOrgUser.Id, otherOrgUser.Id })))
+            .Returns([newOrgUser, otherOrgUser]);
 
         var scimPatchModel = new ScimPatchModel
         {
