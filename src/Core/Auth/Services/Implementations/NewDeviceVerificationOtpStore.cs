@@ -41,14 +41,12 @@ public class NewDeviceVerificationOtpStore(
     {
         var code = await _otpTokenProvider.GenerateTokenWithIssuanceLimitAsync(
             TokenProviderName, Purpose, UniqueIdentifier(user), MaxIssuances, _issuanceWindow, deviceIdentifier);
-        if (code == null)
-        {
-            return null;
-        }
 
         // TODO: PM-43465 - Delete this write, along with every other pending-device member in this file,
         // once mobile sends the Device-Identifier header on the resend request (PM-43467) and that release
         // has aged out of the support window.
+        // Written even when the issuance limit withholds a code, so a resend without the header still finds
+        // the device once the limit lifts.
         await _distributedCache.SetStringAsync(
             PendingDeviceKey(user), deviceIdentifier, _pendingDeviceCacheEntryOptions);
 

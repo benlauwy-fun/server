@@ -181,9 +181,28 @@ public class NewDeviceVerificationOtpStoreTests
             Assert.NotNull(lastCode);
         }
 
-        Assert.Null(await sutProvider.Sut.IssueAsync(user, "other-device"));
-        Assert.Equal(deviceIdentifier, await sutProvider.Sut.GetPendingDeviceIdentifierAsync(user));
+        Assert.Null(await sutProvider.Sut.IssueAsync(user, deviceIdentifier));
         Assert.True(await sutProvider.Sut.ValidateAndConsumeAsync(user, deviceIdentifier, lastCode));
+    }
+
+    // TODO: PM-43465 - Delete this test along with GetPendingDeviceIdentifierAsync once mobile sends the
+    // Device-Identifier header on the resend request (PM-43467) and that release has aged out of the
+    // support window.
+    /// <summary>
+    /// A login attempt while the issuance limit withholds codes still records the device, so a resend without
+    /// the Device-Identifier header can find it once the limit lifts.
+    /// </summary>
+    [Theory, BitAutoData]
+    public async Task IssueAsync_IssuanceLimitReached_StillRecordsPendingDevice(User user)
+    {
+        var sutProvider = BuildSutProviderOverRealCache();
+        for (var i = 0; i < 5; i++)
+        {
+            await sutProvider.Sut.IssueAsync(user, "first-device");
+        }
+
+        Assert.Null(await sutProvider.Sut.IssueAsync(user, "second-device"));
+        Assert.Equal("second-device", await sutProvider.Sut.GetPendingDeviceIdentifierAsync(user));
     }
 
     // TODO: PM-43465 - Delete this test along with GetPendingDeviceIdentifierAsync once mobile sends the
