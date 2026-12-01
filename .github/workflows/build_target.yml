@@ -61,8 +61,14 @@ jobs:
           _HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           # The label applies to the PR, not to a commit, so the approval must name the exact commit that will be built.
+          # Only a reviewer's latest approve/request-changes review counts, so a later "Request changes" revokes an approval.
           APPROVERS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$_PR_NUMBER/reviews" \
-            --jq '.[] | select(.state == "APPROVED" and .commit_id == env._HEAD_SHA) | .user.login' | sort -u)
+            | jq -rs 'add // []
+              | map(select(.state == "APPROVED" or .state == "CHANGES_REQUESTED"))
+              | group_by(.user.login)[]
+              | last
+              | select(.state == "APPROVED" and .commit_id == env._HEAD_SHA)
+              | .user.login')
 
           for APPROVER in $APPROVERS; do
             PERMISSION=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$APPROVER/permission" --jq '.permission' 2>/dev/null || echo "none")
