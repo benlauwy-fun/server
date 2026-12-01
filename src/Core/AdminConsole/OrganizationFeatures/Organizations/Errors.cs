@@ -43,6 +43,7 @@ public record NoSecretsManagerSeatsError() : BadRequestError("You do not have an
 public record PlanDoesNotAllowAdditionalMachineAccountsError() : BadRequestError("Plan does not allow additional Machine Accounts.");
 public record SecretsManagerSeatsMustNotExceedPasswordManagerSeatsError() : BadRequestError("You cannot have more Secrets Manager seats than Password Manager seats.");
 public record PrivilegedControlsSeatsMustNotExceedPasswordManagerSeatsError() : BadRequestError("You cannot have more Privileged Controls seats than Password Manager seats.");
+public record InvalidSecretsManagerTrialError() : BadRequestError("A Secrets Manager trial requires Secrets Manager with the same number of Password Manager and Secrets Manager seats.");
 public record CannotSubtractMachineAccountsError() : BadRequestError("You can't subtract Machine Accounts!");
 public record PlanNullError(string ProductType) : BadRequestError($"{ProductType} Plan was null.");
 public record PlanNotFoundError(string ProductType) : BadRequestError($"{ProductType} Plan not found.");

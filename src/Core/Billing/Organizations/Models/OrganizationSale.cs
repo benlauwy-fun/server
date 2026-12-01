@@ -65,7 +65,7 @@ public class OrganizationSale
         string[]? systemCoupons = signup.IsFromProvider
             // TODO: Remove when last of the legacy providers has been migrated.
             ? [StripeConstants.CouponIDs.LegacyMSPDiscount]
-            : signup.IsFromSecretsManagerTrial
+            : signup is { IsFromSecretsManagerTrial: true, UseSecretsManager: true }
                 ? [StripeConstants.CouponIDs.SecretsManagerStandalone]
                 : null;
 

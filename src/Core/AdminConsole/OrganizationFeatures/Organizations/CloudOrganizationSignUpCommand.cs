@@ -72,6 +72,11 @@ public class CloudOrganizationSignUpCommand(
             ValidateSecretsManagerPlan(plan, signup);
         }
 
+        if (signup.IsFromSecretsManagerTrial)
+        {
+            ValidateSecretsManagerTrial(plan, signup);
+        }
+
         if (signup.UsePrivilegedControls && featureService.IsEnabled(FeatureFlagKeys.PM39883_Pam_Billing_Support))
         {
             ValidatePrivilegedControlsSeats(plan, signup);
@@ -301,6 +306,17 @@ public class CloudOrganizationSignUpCommand(
         if (signup.PamSeats > plan.PasswordManager.BaseSeats + signup.AdditionalSeats)
         {
             throw new BadRequestException(new PrivilegedControlsSeatsMustNotExceedPasswordManagerSeatsError().Message);
+        }
+    }
+
+    // The trial grants the sm-standalone coupon, so it must match the web trial's shape: Secrets Manager with equal seat counts.
+    private static void ValidateSecretsManagerTrial(Plan plan, OrganizationSignup signup)
+    {
+        if (!signup.UseSecretsManager ||
+            plan.PasswordManager.BaseSeats + signup.AdditionalSeats !=
+            plan.SecretsManager.BaseSeats + signup.AdditionalSmSeats.GetValueOrDefault())
+        {
+            throw new BadRequestException(new InvalidSecretsManagerTrialError().Message);
         }
     }
 
