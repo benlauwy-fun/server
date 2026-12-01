@@ -11,7 +11,7 @@ namespace Bit.Billing.Test.Services;
 
 public class PayPalIPNClientTests
 {
-    private readonly Uri _endpoint = new("https://www.sandbox.paypal.com/cgi-bin/webscr");
+    private readonly Uri _endpoint = new("https://ipnpb.sandbox.paypal.com/cgi-bin/webscr");
     private readonly MockHttpMessageHandler _mockHttpMessageHandler = new();
 
     private readonly IOptions<BillingSettings> _billingSettings = Substitute.For<IOptions<BillingSettings>>();
