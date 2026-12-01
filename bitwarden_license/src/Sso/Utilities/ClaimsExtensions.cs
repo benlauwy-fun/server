@@ -1,48 +1,34 @@
-﻿// FIXME: Update this file to be null safe and then delete the line below
-#nullable disable
-
-using System.Security.Claims;
-using System.Text.RegularExpressions;
+﻿using System.Security.Claims;
 
 namespace Bit.Sso.Utilities;
 
 public static class ClaimsExtensions
 {
-    private static readonly Regex _normalizeTextRegEx =
-        new Regex(@"[^a-zA-Z]", RegexOptions.CultureInvariant | RegexOptions.Singleline);
-
-    public static string GetFirstMatch(this IEnumerable<Claim> claims, params string[] possibleNames)
+    /// <summary>
+    /// Returns the value of the first claim whose type equals one of <paramref name="possibleNames"/>.
+    /// Names take precedence in the order given, then claims in their order. Claim types are compared in full,
+    /// ignoring case only, so distinct types such as <c>urn:oid:2.5.4.42</c> and
+    /// <c>urn:oid:0.9.2342.19200300.100.1.3</c> never match each other.
+    /// </summary>
+    public static string? GetFirstMatch(this IEnumerable<Claim> claims, params string[] possibleNames)
     {
-        var normalizedClaims = claims.Select(c => (Normalize(c.Type), c.Value)).ToList();
+        var claimList = claims as IList<Claim> ?? claims.ToList();
 
-        // Order of precedence is by passed in names
-        foreach (var name in possibleNames.Select(Normalize))
+        foreach (var name in possibleNames)
         {
-            // Second by order of claims (find claim by name)
-            foreach (var claim in normalizedClaims)
+            if (string.IsNullOrWhiteSpace(name))
             {
-                if (Equals(claim.Item1, name))
+                continue;
+            }
+
+            foreach (var claim in claimList)
+            {
+                if (string.Equals(claim.Type, name, StringComparison.OrdinalIgnoreCase))
                 {
                     return claim.Value;
                 }
             }
         }
         return null;
-    }
-
-    private static bool Equals(string text, string compare)
-    {
-        return text == compare ||
-            (string.IsNullOrWhiteSpace(text) && string.IsNullOrWhiteSpace(compare)) ||
-            string.Equals(Normalize(text), compare, StringComparison.InvariantCultureIgnoreCase);
-    }
-
-    private static string Normalize(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return text;
-        }
-        return _normalizeTextRegEx.Replace(text, string.Empty);
     }
 }
