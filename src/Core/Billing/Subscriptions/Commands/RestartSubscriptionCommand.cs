@@ -100,8 +100,13 @@ public class RestartSubscriptionCommand(
         var subscription = await stripeAdapter.CreateSubscriptionAsync(options);
 
         organization.GatewaySubscriptionId = subscription.Id;
-        organization.Enabled = true;
-        organization.ExpirationDate = subscription.GetCurrentPeriodEnd();
+
+        if (subscription.Status is SubscriptionStatus.Active or SubscriptionStatus.Trialing)
+        {
+            organization.Enabled = true;
+            organization.ExpirationDate = subscription.GetCurrentPeriodEnd();
+        }
+
         organization.RevisionDate = DateTime.UtcNow;
 
         await replaceOrganizationAndUpdateCacheCommand.RunAsync(organization);
