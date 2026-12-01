@@ -1,6 +1,7 @@
 ﻿using Bit.Api.AdminConsole.Models.Public.Response;
 using Bit.Api.AdminConsole.Public.Controllers;
 using Bit.Api.Models.Public.Response;
+using Bit.Core.AdminConsole.OrganizationFeatures.Collections.Interfaces;
 using Bit.Core.Context;
 using Bit.Core.Entities;
 using Bit.Core.Enums;
@@ -71,14 +72,12 @@ public class CollectionsControllerTests
     }
 
     [Theory, BitAutoData]
-    public async Task Delete_WithDefaultUserCollection_ReturnsBadRequest(
-        Collection collection, SutProvider<CollectionsController> sutProvider)
+    public async Task Delete_WithCollectionInAnotherOrganization_ReturnsNotFound(
+        Collection collection, Guid otherOrganizationId, SutProvider<CollectionsController> sutProvider)
     {
         // Arrange
-        collection.Type = CollectionType.DefaultUserCollection;
-
         sutProvider.GetDependency<ICurrentContext>()
-            .OrganizationId.Returns(collection.OrganizationId);
+            .OrganizationId.Returns(otherOrganizationId);
         sutProvider.GetDependency<ICollectionRepository>()
             .GetByIdAsync(collection.Id)
             .Returns(collection);
@@ -87,22 +86,17 @@ public class CollectionsControllerTests
         var result = await sutProvider.Sut.Delete(collection.Id);
 
         // Assert
-        var badRequestResult = Assert.IsType<BadRequestObjectResult>(result);
-        var errorResponse = Assert.IsType<ErrorResponseModel>(badRequestResult.Value);
-        Assert.Contains("You cannot delete a collection with the type as DefaultUserCollection", errorResponse.Message);
-
-        await sutProvider.GetDependency<ICollectionRepository>()
-            .DidNotReceive()
-            .DeleteAsync(Arg.Any<Collection>());
+        Assert.IsType<NotFoundResult>(result);
+        await sutProvider.GetDependency<IDeleteCollectionCommand>()
+            .DidNotReceiveWithAnyArgs()
+            .DeleteAsync(default);
     }
 
     [Theory, BitAutoData]
-    public async Task Delete_WithSharedCollection_ReturnsOk(
+    public async Task Delete_WithCollectionInOrganization_DeletesThroughCommand(
         Collection collection, SutProvider<CollectionsController> sutProvider)
     {
         // Arrange
-        collection.Type = CollectionType.SharedCollection;
-
         sutProvider.GetDependency<ICurrentContext>()
             .OrganizationId.Returns(collection.OrganizationId);
         sutProvider.GetDependency<ICollectionRepository>()
@@ -114,9 +108,11 @@ public class CollectionsControllerTests
 
         // Assert
         Assert.IsType<OkResult>(result);
-
-        await sutProvider.GetDependency<ICollectionRepository>()
+        await sutProvider.GetDependency<IDeleteCollectionCommand>()
             .Received(1)
             .DeleteAsync(collection);
+        await sutProvider.GetDependency<ICollectionRepository>()
+            .DidNotReceiveWithAnyArgs()
+            .DeleteAsync(default);
     }
 }

@@ -4,6 +4,7 @@ using Bit.Core.Enums;
 using Bit.Core.Exceptions;
 using Bit.Core.Repositories;
 using Bit.Core.Services;
+using Bitwarden.Server.Sdk.Features;
 using Microsoft.Extensions.Logging;
 
 namespace Bit.Core.AdminConsole.OrganizationFeatures.Collections;
@@ -12,15 +13,18 @@ public class DeleteCollectionCommand : IDeleteCollectionCommand
 {
     private readonly ICollectionRepository _collectionRepository;
     private readonly IEventService _eventService;
+    private readonly IFeatureService _featureService;
     private readonly ILogger<DeleteCollectionCommand> _logger;
 
     public DeleteCollectionCommand(
         ICollectionRepository collectionRepository,
         IEventService eventService,
+        IFeatureService featureService,
         ILogger<DeleteCollectionCommand> logger)
     {
         _collectionRepository = collectionRepository;
         _eventService = eventService;
+        _featureService = featureService;
         _logger = logger;
     }
 
@@ -30,6 +34,8 @@ public class DeleteCollectionCommand : IDeleteCollectionCommand
         {
             throw new BadRequestException("You cannot delete a collection with the type as DefaultUserCollection.");
         }
+
+        EnsureNoAccessRule([collection]);
 
         await _collectionRepository.DeleteAsync(collection);
 
@@ -57,6 +63,8 @@ public class DeleteCollectionCommand : IDeleteCollectionCommand
             throw new BadRequestException("You cannot delete collections with the type as DefaultUserCollection.");
         }
 
+        EnsureNoAccessRule(collections);
+
         await _collectionRepository.DeleteManyAsync(collections.Select(c => c.Id));
 
         try
@@ -67,6 +75,20 @@ public class DeleteCollectionCommand : IDeleteCollectionCommand
         {
             var collectionIds = string.Join(", ", collections.Select(c => c.Id));
             _logger.LogError(ex, "Failed to log collection deletion events for collections: {CollectionIds}", collectionIds);
+        }
+    }
+
+    /// <summary>
+    /// Refuses to delete a collection governed by an access rule. Deleting it would unassign its items, and the lease
+    /// gate treats an item in no collection as ungated, so the rule must first be detached through the access rule
+    /// endpoints, which require authority over access rules.
+    /// </summary>
+    private void EnsureNoAccessRule(IEnumerable<Collection> collections)
+    {
+        if (_featureService.IsEnabled(FeatureFlagKeys.Pam) && collections.Any(c => c.AccessRuleId.HasValue))
+        {
+            throw new BadRequestException(
+                "You cannot delete a collection governed by an access rule. Remove it from the access rule first.");
         }
     }
 }

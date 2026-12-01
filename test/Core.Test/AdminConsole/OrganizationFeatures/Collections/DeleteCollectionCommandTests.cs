@@ -7,6 +7,7 @@ using Bit.Core.Services;
 using Bit.Core.Test.AutoFixture.OrganizationFixtures;
 using Bit.Test.Common.AutoFixture;
 using Bit.Test.Common.AutoFixture.Attributes;
+using Bitwarden.Server.Sdk.Features;
 using NSubstitute;
 using Xunit;
 
@@ -158,4 +159,63 @@ public class DeleteCollectionCommandTests
             .DeleteManyAsync(Arg.Is<IEnumerable<Guid>>(ids => ids.ToArray().SequenceEqual(collectionIds)));
     }
 
+    [Theory]
+    [BitAutoData]
+    [OrganizationCustomize]
+    public async Task DeleteAsync_WithAccessRule_PamEnabled_ThrowsBadRequest(Collection collection, Guid accessRuleId,
+        SutProvider<DeleteCollectionCommand> sutProvider)
+    {
+        collection.Type = CollectionType.SharedCollection;
+        collection.AccessRuleId = accessRuleId;
+        sutProvider.GetDependency<IFeatureService>().IsEnabled(FeatureFlagKeys.Pam).Returns(true);
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => sutProvider.Sut.DeleteAsync(collection));
+        Assert.Contains("governed by an access rule", ex.Message);
+        await sutProvider.GetDependency<ICollectionRepository>()
+            .DidNotReceiveWithAnyArgs()
+            .DeleteAsync(default);
+        await sutProvider.GetDependency<IEventService>()
+            .DidNotReceiveWithAnyArgs()
+            .LogCollectionEventAsync(default, default, default);
+    }
+
+    [Theory]
+    [BitAutoData]
+    [OrganizationCustomize]
+    public async Task DeleteManyAsync_WithAccessRule_PamEnabled_ThrowsBadRequest(Collection collection,
+        Collection collection2, Guid accessRuleId, SutProvider<DeleteCollectionCommand> sutProvider)
+    {
+        collection.Type = collection2.Type = CollectionType.SharedCollection;
+        collection.AccessRuleId = null;
+        collection2.AccessRuleId = accessRuleId;
+        var collectionIds = new[] { collection.Id, collection2.Id };
+        sutProvider.GetDependency<ICollectionRepository>()
+            .GetManyByManyIdsAsync(collectionIds)
+            .Returns(new List<Collection> { collection, collection2 });
+        sutProvider.GetDependency<IFeatureService>().IsEnabled(FeatureFlagKeys.Pam).Returns(true);
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => sutProvider.Sut.DeleteManyAsync(collectionIds));
+        Assert.Contains("governed by an access rule", ex.Message);
+        await sutProvider.GetDependency<ICollectionRepository>()
+            .DidNotReceiveWithAnyArgs()
+            .DeleteManyAsync(default);
+        await sutProvider.GetDependency<IEventService>()
+            .DidNotReceiveWithAnyArgs()
+            .LogCollectionEventsAsync(default);
+    }
+
+    [Theory]
+    [BitAutoData]
+    [OrganizationCustomize]
+    public async Task DeleteAsync_WithAccessRule_PamDisabled_DeletesCollection(Collection collection, Guid accessRuleId,
+        SutProvider<DeleteCollectionCommand> sutProvider)
+    {
+        collection.Type = CollectionType.SharedCollection;
+        collection.AccessRuleId = accessRuleId;
+        sutProvider.GetDependency<IFeatureService>().IsEnabled(FeatureFlagKeys.Pam).Returns(false);
+
+        await sutProvider.Sut.DeleteAsync(collection);
+
+        await sutProvider.GetDependency<ICollectionRepository>().Received().DeleteAsync(collection);
+    }
 }
