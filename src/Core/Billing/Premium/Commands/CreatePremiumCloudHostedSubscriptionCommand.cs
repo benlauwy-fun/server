@@ -72,11 +72,21 @@ public class CreatePremiumCloudHostedSubscriptionCommand(
         // These are: 'canceled' (user canceled) and 'incomplete_expired' (payment failed and time expired).
         // We allow users with terminal subscriptions to create a new subscription even if user.Premium is still true,
         // enabling the resubscribe workflow without requiring Premium status to be cleared first.
-        var hasTerminalSubscription = await HasTerminalSubscriptionAsync(user);
+        var existingSubscriptionStatus = await GetExistingSubscriptionStatusAsync(user);
+        var hasTerminalSubscription = existingSubscriptionStatus is
+            SubscriptionStatus.Canceled or
+            SubscriptionStatus.IncompleteExpired;
 
         if (user.Premium && !hasTerminalSubscription)
         {
             return new BadRequest("Already a premium user.");
+        }
+
+        // The first payment of the existing subscription can still succeed, so a second subscription is not allowed
+        // until it becomes active or expires.
+        if (existingSubscriptionStatus == SubscriptionStatus.Incomplete)
+        {
+            return new BadRequest("A payment for your premium subscription is still pending.");
         }
 
         if (subscriptionPurchase.AdditionalStorageGb is < 0)
@@ -367,19 +377,17 @@ public class CreatePremiumCloudHostedSubscriptionCommand(
         return await stripeAdapter.GetSubscriptionAsync(subscription.Id);
     }
 
-    private async Task<bool> HasTerminalSubscriptionAsync(User user)
+    private async Task<string?> GetExistingSubscriptionStatusAsync(User user)
     {
         if (string.IsNullOrEmpty(user.GatewaySubscriptionId))
         {
-            return false;
+            return null;
         }
 
         try
         {
             var existingSubscription = await stripeAdapter.GetSubscriptionAsync(user.GatewaySubscriptionId);
-            return existingSubscription.Status is
-                SubscriptionStatus.Canceled or
-                SubscriptionStatus.IncompleteExpired;
+            return existingSubscription.Status;
         }
         catch (Exception ex)
         {
@@ -387,7 +395,7 @@ public class CreatePremiumCloudHostedSubscriptionCommand(
             // Log the issue but proceed with subscription creation to avoid blocking legitimate resubscribe attempts
             _logger.LogWarning(ex, "Unable to fetch existing subscription {SubscriptionId} for user {UserId}. Proceeding with subscription creation",
                 user.GatewaySubscriptionId, user.Id);
-            return false;
+            return null;
         }
     }
 }

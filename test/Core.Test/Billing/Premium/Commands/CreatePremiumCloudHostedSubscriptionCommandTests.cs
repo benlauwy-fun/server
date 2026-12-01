@@ -1081,6 +1081,33 @@ public class CreatePremiumCloudHostedSubscriptionCommandTests
     }
 
     [Theory, BitAutoData]
+    public async Task Run_UserWithIncompleteSubscription_ReturnsBadRequest(
+        User user,
+        TokenizedPaymentMethod paymentMethod,
+        BillingAddress billingAddress)
+    {
+        // Arrange
+        user.Premium = false;
+        user.GatewaySubscriptionId = "sub_incomplete_123";
+        paymentMethod.Type = TokenizablePaymentMethodType.Card;
+
+        var existingIncompleteSubscription = Substitute.For<StripeSubscription>();
+        existingIncompleteSubscription.Id = "sub_incomplete_123";
+        existingIncompleteSubscription.Status = "incomplete";
+
+        _stripeAdapter.GetSubscriptionAsync(user.GatewaySubscriptionId).Returns(existingIncompleteSubscription);
+
+        // Act
+        var result = await _command.Run(user, CreateSubscriptionPurchase(paymentMethod, billingAddress));
+
+        // Assert
+        Assert.True(result.IsT1);
+        Assert.Equal("A payment for your premium subscription is still pending.", result.AsT1.Response);
+        await _stripeAdapter.DidNotReceive().CreateSubscriptionAsync(Arg.Any<SubscriptionCreateOptions>());
+        await _userService.DidNotReceive().SaveUserAsync(Arg.Any<User>());
+    }
+
+    [Theory, BitAutoData]
     public async Task Run_SubscriptionFetchThrows_ProceedsWithCreation(
         User user,
         TokenizedPaymentMethod paymentMethod,
