@@ -89,18 +89,35 @@ public class ProviderBillingService(
                 }
             });
 
-        var subscription =
-            await stripeAdapter.CancelSubscriptionAsync(organization.GatewaySubscriptionId,
-                new SubscriptionCancelOptions
-                {
-                    CancellationDetails = new SubscriptionCancellationDetailsOptions
+        Subscription subscription;
+        try
+        {
+            subscription =
+                await stripeAdapter.CancelSubscriptionAsync(organization.GatewaySubscriptionId,
+                    new SubscriptionCancelOptions
                     {
-                        Comment = $"Organization was added to Provider with ID {provider.Id}"
-                    },
-                    InvoiceNow = true,
-                    Prorate = true,
-                    Expand = ["latest_invoice", "test_clock"]
+                        CancellationDetails = new SubscriptionCancellationDetailsOptions
+                        {
+                            Comment = $"Organization was added to Provider with ID {provider.Id}"
+                        },
+                        InvoiceNow = true,
+                        Prorate = true,
+                        Expand = ["latest_invoice", "test_clock"]
+                    });
+        }
+        catch
+        {
+            // A marker left on a live subscription would stop a later cancellation from disabling the organization.
+            await stripeAdapter.UpdateSubscriptionAsync(organization.GatewaySubscriptionId,
+                new SubscriptionUpdateOptions
+                {
+                    Metadata = new Dictionary<string, string>
+                    {
+                        [StripeConstants.MetadataKeys.AddedToProviderId] = string.Empty
+                    }
                 });
+            throw;
+        }
 
         var now = subscription.TestClock?.FrozenTime ?? DateTime.UtcNow;
 
