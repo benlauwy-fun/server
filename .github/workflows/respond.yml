@@ -15,13 +15,17 @@ permissions: {}
 jobs:
   respond:
     name: Respond
-    uses: bitwarden/gh-actions/.github/workflows/_respond.yml@main
+    if: >-
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
+      github.event.comment.author_association || github.event.review.author_association || github.event.issue.author_association)
+    uses: bitwarden/gh-actions/.github/workflows/_respond.yml@efda41013b58fed87cdda0edc8cb085dbc119405 # main
     secrets:
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
       AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
     permissions:
       actions: read
+      # _respond.yml's comment job requests contents: write, and a caller cannot grant less than a called job requests.
       contents: write
       id-token: write
       issues: write
