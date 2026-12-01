@@ -40,6 +40,48 @@ public class Saml2CertificateChainValidatorTests
         Assert.True(listener.ConnectionCount > 0);
     }
 
+    /// <summary>
+    /// A leaf issued by a root in the current user's trusted root store validates offline.
+    /// Linux only: adding a root on Windows opens a confirmation dialog.
+    /// </summary>
+    [Fact]
+    public void IsChainValid_LeafIssuedByLocallyTrustedRoot_ReturnsTrue()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        using var listener = new RequestCountingListener();
+        using var rootKey = RSA.Create(2048);
+        var now = DateTimeOffset.UtcNow;
+        var rootRequest = new CertificateRequest(
+            $"CN=Saml2CertificateChainValidatorTests root {Guid.NewGuid()}", rootKey,
+            HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        rootRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        using var root = rootRequest.CreateSelfSigned(now.AddDays(-1), now.AddDays(30));
+        using var publicRoot = X509CertificateLoader.LoadCertificate(root.RawData);
+        using var leafKey = RSA.Create(2048);
+        var leafRequest = new CertificateRequest(
+            "CN=Test IdP signing certificate", leafKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        leafRequest.CertificateExtensions.Add(
+            CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([$"{listener.Url}root.crl"]));
+        using var leaf = leafRequest.Create(root, now, now.AddDays(7), [5, 6, 7, 8]);
+
+        using var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser);
+        store.Open(OpenFlags.ReadWrite);
+        store.Add(publicRoot);
+        try
+        {
+            Assert.True(Saml2CertificateChainValidator.IsChainValid(leaf));
+            Assert.Equal(0, listener.ConnectionCount);
+        }
+        finally
+        {
+            store.Remove(publicRoot);
+        }
+    }
+
     [Fact]
     public void EnsureChainValid_UntrustedCertificate_ThrowsInvalidSignatureException()
     {
