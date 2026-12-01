@@ -1,5 +1,7 @@
-﻿using Bit.Api.AdminConsole.Models.Request.Organizations;
+﻿using Bit.Api.AdminConsole.Authorization;
+using Bit.Api.AdminConsole.Models.Request.Organizations;
 using Bit.Api.AdminConsole.Models.Response.Organizations;
+using Bit.Core.AdminConsole.AbilitiesCache;
 using Bit.Core.AdminConsole.Models.OrganizationConnectionConfigs;
 using Bit.Core.AdminConsole.OrganizationFeatures.OrganizationConnections.Interfaces;
 using Bit.Core.Billing.Services;
@@ -26,6 +28,7 @@ public class OrganizationConnectionsController : Controller
     private readonly ICurrentContext _currentContext;
     private readonly IGlobalSettings _globalSettings;
     private readonly ILicensingService _licensingService;
+    private readonly IOrganizationAbilityCacheService _organizationAbilityCacheService;
 
     public OrganizationConnectionsController(
         ICreateOrganizationConnectionCommand createOrganizationConnectionCommand,
@@ -34,7 +37,8 @@ public class OrganizationConnectionsController : Controller
         IOrganizationConnectionRepository organizationConnectionRepository,
         ICurrentContext currentContext,
         IGlobalSettings globalSettings,
-        ILicensingService licensingService)
+        ILicensingService licensingService,
+        IOrganizationAbilityCacheService organizationAbilityCacheService)
     {
         _createOrganizationConnectionCommand = createOrganizationConnectionCommand;
         _updateOrganizationConnectionCommand = updateOrganizationConnectionCommand;
@@ -43,6 +47,7 @@ public class OrganizationConnectionsController : Controller
         _currentContext = currentContext;
         _globalSettings = globalSettings;
         _licensingService = licensingService;
+        _organizationAbilityCacheService = organizationAbilityCacheService;
     }
 
     [HttpGet("enabled")]
@@ -172,7 +177,7 @@ public class OrganizationConnectionsController : Controller
 
     /// <summary>
     /// Returns whether the current user has permission to manage a connection of the given <paramref name="type"/>
-    /// in the given organization. The required permission varies by connection type (e.g. Scim requires Manage SCIM,
+    /// in the given organization. The required permission varies by connection type (e.g. Scim requires Manage SCIM, plus Organization Owner when admins cannot access all collection items,
     /// while CloudBillingSync requires Organization Owner).
     /// </summary>
     /// <remarks>
@@ -187,7 +192,7 @@ public class OrganizationConnectionsController : Controller
         }
         return type switch
         {
-            OrganizationConnectionType.Scim => await _currentContext.ManageScim(organizationId.Value),
+            OrganizationConnectionType.Scim => await _currentContext.CanManageScimAsync(_organizationAbilityCacheService, organizationId.Value),
             _ => await _currentContext.OrganizationOwner(organizationId.Value),
         };
     }

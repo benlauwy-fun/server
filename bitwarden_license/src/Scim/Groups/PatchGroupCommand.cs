@@ -9,6 +9,7 @@ using Bit.Core.AdminConsole.Services;
 using Bit.Core.Enums;
 using Bit.Core.Exceptions;
 using Bit.Core.Repositories;
+using Bit.Core.Services;
 using Bit.Scim.Groups.Interfaces;
 using Bit.Scim.Models;
 using Bit.Scim.Utilities;
@@ -23,6 +24,8 @@ public class PatchGroupCommand : IPatchGroupCommand
     private readonly ILogger<PatchGroupCommand> _logger;
     private readonly IOrganizationRepository _organizationRepository;
     private readonly TimeProvider _timeProvider;
+    private readonly IOrganizationUserRepository _organizationUserRepository;
+    private readonly IEventService _eventService;
 
     public PatchGroupCommand(
         IGroupRepository groupRepository,
@@ -30,7 +33,9 @@ public class PatchGroupCommand : IPatchGroupCommand
         IUpdateGroupCommand updateGroupCommand,
         ILogger<PatchGroupCommand> logger,
         IOrganizationRepository organizationRepository,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        IOrganizationUserRepository organizationUserRepository,
+        IEventService eventService)
     {
         _groupRepository = groupRepository;
         _groupService = groupService;
@@ -38,6 +43,8 @@ public class PatchGroupCommand : IPatchGroupCommand
         _logger = logger;
         _organizationRepository = organizationRepository;
         _timeProvider = timeProvider;
+        _organizationUserRepository = organizationUserRepository;
+        _eventService = eventService;
     }
 
     public async Task PatchGroupAsync(Group group, ScimPatchModel model)
@@ -56,7 +63,13 @@ public class PatchGroupCommand : IPatchGroupCommand
             case PatchOps.Replace when operation.Path?.ToLowerInvariant() == PatchPaths.Members:
                 {
                     var ids = GetOperationValueIds(operation.Value);
-                    await _groupRepository.UpdateUsersAsync(group.Id, ids, _timeProvider.GetUtcNow().UtcDateTime);
+                    var originalIds = await _groupRepository.GetManyUserIdsByIdAsync(group.Id);
+                    var revisionDate = _timeProvider.GetUtcNow().UtcDateTime;
+                    await _groupRepository.UpdateUsersAsync(group.Id, ids, revisionDate);
+
+                    var changedIds = new HashSet<Guid>(originalIds);
+                    changedIds.SymmetricExceptWith(ids);
+                    await LogUpdatedGroupsEventsAsync(group, changedIds, revisionDate);
                     break;
                 }
 
@@ -153,11 +166,17 @@ public class PatchGroupCommand : IPatchGroupCommand
                 operation.Path?.ToLowerInvariant() == PatchPaths.Members:
                 {
                     var orgUserIds = (await _groupRepository.GetManyUserIdsByIdAsync(group.Id)).ToHashSet();
+                    var removedIds = new HashSet<Guid>();
                     foreach (var v in GetOperationValueIds(operation.Value))
                     {
-                        orgUserIds.Remove(v);
+                        if (orgUserIds.Remove(v))
+                        {
+                            removedIds.Add(v);
+                        }
                     }
-                    await _groupRepository.UpdateUsersAsync(group.Id, orgUserIds, _timeProvider.GetUtcNow().UtcDateTime);
+                    var revisionDate = _timeProvider.GetUtcNow().UtcDateTime;
+                    await _groupRepository.UpdateUsersAsync(group.Id, orgUserIds, revisionDate);
+                    await LogUpdatedGroupsEventsAsync(group, removedIds, revisionDate);
                     break;
                 }
 
@@ -218,7 +237,32 @@ public class PatchGroupCommand : IPatchGroupCommand
             return;
         }
 
-        await _groupRepository.AddGroupUsersByIdAsync(group.Id, usersToAdd, _timeProvider.GetUtcNow().UtcDateTime);
+        // The replica may lag, so read the primary to log only members this request actually adds.
+        var currentMembers = await _groupRepository.GetManyUserIdsByIdAsync(group.Id);
+        var revisionDate = _timeProvider.GetUtcNow().UtcDateTime;
+        await _groupRepository.AddGroupUsersByIdAsync(group.Id, usersToAdd, revisionDate);
+        await LogUpdatedGroupsEventsAsync(group, usersToAdd.Except(currentMembers), revisionDate);
+    }
+
+    private async Task LogUpdatedGroupsEventsAsync(Group group, IEnumerable<Guid> changedOrgUserIds, DateTime eventDate)
+    {
+        var changedIds = changedOrgUserIds.ToList();
+        if (changedIds.Count == 0)
+        {
+            return;
+        }
+
+        var orgUsers = await _organizationUserRepository.GetManyAsync(changedIds);
+        var events = orgUsers
+            .Where(ou => ou.OrganizationId == group.OrganizationId)
+            .Select(ou => (ou, EventType.OrganizationUser_UpdatedGroups, EventSystemUser.SCIM, (DateTime?)eventDate))
+            .ToList();
+        if (events.Count == 0)
+        {
+            return;
+        }
+
+        await _eventService.LogOrganizationUserEventsAsync(events);
     }
 
     private static HashSet<Guid> GetOperationValueIds(JsonElement objArray)

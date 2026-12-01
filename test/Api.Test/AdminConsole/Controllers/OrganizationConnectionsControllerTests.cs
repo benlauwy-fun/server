@@ -2,6 +2,7 @@
 using Bit.Api.AdminConsole.Controllers;
 using Bit.Api.AdminConsole.Models.Request.Organizations;
 using Bit.Api.AdminConsole.Models.Response.Organizations;
+using Bit.Core.AdminConsole.AbilitiesCache;
 using Bit.Core.AdminConsole.Models.OrganizationConnectionConfigs;
 using Bit.Core.AdminConsole.OrganizationFeatures.OrganizationConnections.Interfaces;
 using Bit.Core.Billing.Organizations.Models;
@@ -10,6 +11,7 @@ using Bit.Core.Context;
 using Bit.Core.Entities;
 using Bit.Core.Enums;
 using Bit.Core.Exceptions;
+using Bit.Core.Models.Data.Organizations;
 using Bit.Core.Models.OrganizationConnectionConfigs;
 using Bit.Core.Repositories;
 using Bit.Core.Settings;
@@ -83,6 +85,28 @@ public class OrganizationConnectionsControllerTests
 
     [Theory]
     [BitAutoData]
+    public async Task CreateConnection_Scim_NonOwnerWhenAdminsCannotAccessAllCollections_Throws(
+        OrganizationConnectionRequestModel model, ScimConfig config,
+        SutProvider<OrganizationConnectionsController> sutProvider)
+    {
+        model.Type = OrganizationConnectionType.Scim;
+        model.Config = JsonDocumentFromObject(config);
+
+        sutProvider.GetDependency<ICurrentContext>().ManageScim(model.OrganizationId).Returns(true);
+        sutProvider.GetDependency<ICurrentContext>().OrganizationOwner(model.OrganizationId).Returns(false);
+        sutProvider.GetDependency<IOrganizationAbilityCacheService>().GetOrganizationAbilityAsync(model.OrganizationId)
+            .Returns(new OrganizationAbility { AllowAdminAccessToAllCollectionItems = false });
+
+        var exception = await Assert.ThrowsAsync<BadRequestException>(() => sutProvider.Sut.CreateConnection(model));
+
+        Assert.Contains("You do not have permission to create a connection of type", exception.Message);
+        await sutProvider.GetDependency<ICreateOrganizationConnectionCommand>()
+            .DidNotReceiveWithAnyArgs()
+            .CreateAsync<ScimConfig>(default);
+    }
+
+    [Theory]
+    [BitAutoData]
     public async Task CreateConnection_Scim_Success(OrganizationConnectionRequestModel model, ScimConfig config,
         SutProvider<OrganizationConnectionsController> sutProvider)
     {
@@ -91,6 +115,8 @@ public class OrganizationConnectionsControllerTests
         var typedModel = new OrganizationConnectionRequestModel<ScimConfig>(model);
 
         sutProvider.GetDependency<ICurrentContext>().ManageScim(model.OrganizationId).Returns(true);
+        sutProvider.GetDependency<IOrganizationAbilityCacheService>().GetOrganizationAbilityAsync(model.OrganizationId)
+            .Returns(new OrganizationAbility { AllowAdminAccessToAllCollectionItems = true });
         sutProvider.GetDependency<ICreateOrganizationConnectionCommand>().CreateAsync<ScimConfig>(default)
             .ReturnsForAnyArgs(typedModel.ToData(Guid.NewGuid()).ToEntity());
 
@@ -230,6 +256,7 @@ public class OrganizationConnectionsControllerTests
             .Returns(existing1);
 
         sutProvider.GetDependency<ICurrentContext>().ManageScim(typedModel.OrganizationId).Returns(true);
+        sutProvider.GetDependency<ICurrentContext>().OrganizationOwner(typedModel.OrganizationId).Returns(true);
 
         sutProvider.GetDependency<IOrganizationConnectionRepository>()
             .GetByOrganizationIdTypeAsync(typedModel.OrganizationId, type)
@@ -437,6 +464,8 @@ public class OrganizationConnectionsControllerTests
         // The user can update a Scim connection but not a Cloud Billing Sync connection
         sutProvider.GetDependency<ICurrentContext>().ManageScim(organizationId).Returns(true);
         sutProvider.GetDependency<ICurrentContext>().OrganizationOwner(organizationId).Returns(false);
+        sutProvider.GetDependency<IOrganizationAbilityCacheService>().GetOrganizationAbilityAsync(organizationId)
+            .Returns(new OrganizationAbility { AllowAdminAccessToAllCollectionItems = true });
 
         var exception = await Assert.ThrowsAsync<BadRequestException>(
             () => sutProvider.Sut.UpdateConnection(connectionId, request));
