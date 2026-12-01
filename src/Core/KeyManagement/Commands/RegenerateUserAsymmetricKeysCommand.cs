@@ -92,13 +92,14 @@ public class RegenerateUserAsymmetricKeysCommand : IRegenerateUserAsymmetricKeys
                 orgUser.Id, OrganizationUserStatusType.Accepted, null, utcNow));
         }
 
-        var orgUsersToRemove = usersOrganizationAccounts
+        // Revoked memberships are kept so the revocation still blocks rejoining; only the org key,
+        // which was encrypted to the old public key, is cleared.
+        var revokedOrgUsers = usersOrganizationAccounts
             .Where(ou => ou.Status == OrganizationUserStatusType.Revoked)
             .ToList();
-        if (orgUsersToRemove.Count > 0)
+        foreach (var orgUser in revokedOrgUsers)
         {
-            updateDataActions.Add(
-                _organizationUserRepository.DeleteManyByIds(orgUsersToRemove.Select(ou => ou.Id)));
+            updateDataActions.Add(_organizationUserRepository.ClearKeyOfRevokedById(orgUser.Id, utcNow));
         }
 
         await _userAsymmetricKeysRepository.RegenerateUserAsymmetricKeysAsync(
@@ -109,11 +110,6 @@ public class RegenerateUserAsymmetricKeysCommand : IRegenerateUserAsymmetricKeys
             userAsymmetricKeys.UserId, inOrganizations, hasDesignatedEmergencyAccess, _currentContext.DeviceType);
 
         await _pushService.PushSyncSettingsAsync(userId.Value);
-
-        foreach (var orgUser in orgUsersToRemove)
-        {
-            await _eventService.LogOrganizationUserEventAsync(orgUser, EventType.OrganizationUser_Left);
-        }
 
         foreach (var ea in eaToReset)
         {

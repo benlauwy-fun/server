@@ -210,8 +210,11 @@ public interface IOrganizationUserRepository : IRepository<OrganizationUser, Gui
         OrganizationUserStatusType status, string? key, DateTime revisionDate);
 
     /// <summary>
-    /// Returns a delegate that deletes organization users and their associated data.
+    /// Returns a delegate that clears the organization key of a Revoked organization user and sets the
+    /// status it will be restored to from Confirmed to Accepted, so a restore requires a new confirmation.
+    /// The row stays Revoked. Rows that are not Revoked are left unchanged.
     /// </summary>
-    /// <param name="ids">Ids of the organization users to delete</param>
-    DatabaseTransactionAction DeleteManyByIds(IEnumerable<Guid> ids);
+    /// <param name="id">Id of the revoked organization user</param>
+    /// <param name="revisionDate">The revision date to set</param>
+    DatabaseTransactionAction ClearKeyOfRevokedById(Guid id, DateTime revisionDate);
 }

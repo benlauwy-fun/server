@@ -1,4 +1,5 @@
 ﻿using Bit.Core.AdminConsole.Entities;
+using Bit.Core.AdminConsole.Enums;
 using Bit.Core.AdminConsole.Models.Data.OrganizationUsers;
 using Bit.Core.AdminConsole.OrganizationFeatures.OrganizationUsers.InviteUsers.Models;
 using Bit.Core.AdminConsole.Repositories;
@@ -1824,7 +1825,7 @@ public class OrganizationUserRepositoryTests
     }
 
     [Theory, DatabaseData]
-    public async Task DeleteManyByIds_RevokedUser_DeletesUser(
+    public async Task ClearKeyOfRevokedById_RevokedUser_KeepsRevokedAndClearsKey(
         IUserRepository userRepository,
         IOrganizationRepository organizationRepository,
         IOrganizationUserRepository organizationUserRepository,
@@ -1834,11 +1835,45 @@ public class OrganizationUserRepositoryTests
         var user = await userRepository.CreateTestUserAsync();
         var org = await organizationRepository.CreateTestOrganizationAsync();
         var orgUser = await organizationUserRepository.CreateRevokedTestOrganizationUserAsync(org, user);
+        orgUser.Key = "old-org-key";
+        orgUser.StatusNew = OrganizationUserStatusTypeNew.Confirmed;
+        orgUser.RevocationReason = RevocationReason.Manual;
+        await organizationUserRepository.ReplaceAsync(orgUser);
 
-        var action = organizationUserRepository.DeleteManyByIds([orgUser.Id]);
+        var action = organizationUserRepository.ClearKeyOfRevokedById(orgUser.Id, DateTime.UtcNow);
         await DatabaseTransactionActionTestHelper.ExecuteAsync(database, action, serviceProvider);
 
-        Assert.Null(await organizationUserRepository.GetByIdAsync(orgUser.Id));
+        var updatedOrgUser = await organizationUserRepository.GetByIdAsync(orgUser.Id);
+        Assert.NotNull(updatedOrgUser);
+        Assert.Equal(OrganizationUserStatusType.Revoked, updatedOrgUser.Status);
+        Assert.Null(updatedOrgUser.Key);
+        Assert.Equal(OrganizationUserStatusTypeNew.Accepted, updatedOrgUser.StatusNew);
+        Assert.Equal(RevocationReason.Manual, updatedOrgUser.RevocationReason);
+        Assert.Equal(OrganizationUserStatusType.Accepted, updatedOrgUser.GetPriorActiveOrganizationUserStatusType());
+    }
+
+    [Theory, DatabaseData]
+    public async Task ClearKeyOfRevokedById_ConfirmedUser_NoChange(
+        IUserRepository userRepository,
+        IOrganizationRepository organizationRepository,
+        IOrganizationUserRepository organizationUserRepository,
+        Database database,
+        IServiceProvider serviceProvider)
+    {
+        var user = await userRepository.CreateTestUserAsync();
+        var org = await organizationRepository.CreateTestOrganizationAsync();
+        var orgUser = await organizationUserRepository.CreateConfirmedTestOrganizationUserAsync(org, user);
+        orgUser.Key = "org-key";
+        await organizationUserRepository.ReplaceAsync(orgUser);
+
+        var action = organizationUserRepository.ClearKeyOfRevokedById(orgUser.Id, DateTime.UtcNow);
+        await DatabaseTransactionActionTestHelper.ExecuteAsync(database, action, serviceProvider);
+
+        var updatedOrgUser = await organizationUserRepository.GetByIdAsync(orgUser.Id);
+        Assert.NotNull(updatedOrgUser);
+        Assert.Equal(OrganizationUserStatusType.Confirmed, updatedOrgUser.Status);
+        Assert.Equal("org-key", updatedOrgUser.Key);
+        Assert.Null(updatedOrgUser.StatusNew);
     }
 
     [Theory, DatabaseData]
