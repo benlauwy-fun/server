@@ -1,4 +1,5 @@
 ﻿using Bit.Core.Enums;
+using Bit.Core.KeyManagement.Sends;
 using Bit.Core.Tools.Entities;
 using Bit.Core.Tools.Enums;
 using Bit.Core.Tools.Models.Data;
@@ -126,6 +127,50 @@ public class SendAccessGrantTests(IdentityApplicationFactory _factory) : IClassF
         Assert.DoesNotContain(OidcConstants.TokenResponse.AccessToken, content);
         Assert.Contains(OidcConstants.TokenErrors.InvalidRequest, content);
         Assert.Contains($"{SendAccessConstants.TokenRequest.ClientB64HashedPassword} is required", content);
+    }
+
+    [Fact]
+    public async Task SendAccessGrant_LegacyPasswordSendWithNullAuthType_ValidPassword_ReturnsAccessToken()
+    {
+        // Arrange
+        var sendId = Guid.NewGuid();
+        var passwordHash = "stored-password-hash";
+        var clientPasswordHash = "client-password-hash";
+        var send = new Send
+        {
+            Id = sendId,
+            AuthType = null,
+            Password = passwordHash,
+            Disabled = false,
+            AccessCount = 0,
+            MaxAccessCount = null,
+            ExpirationDate = null,
+            DeletionDate = DateTime.UtcNow.AddDays(1),
+        };
+
+        var client = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                var sendRepository = Substitute.For<ISendRepository>();
+                sendRepository.GetByIdAsync(sendId).Returns(send);
+                services.AddSingleton(sendRepository);
+
+                var passwordHasher = Substitute.For<ISendPasswordHasher>();
+                passwordHasher.PasswordHashMatches(passwordHash, clientPasswordHash).Returns(true);
+                services.AddSingleton(passwordHasher);
+            });
+        }).CreateClient();
+
+        var requestBody = SendAccessTestHelpers.CreateTokenRequestBody(sendId, password: clientPasswordHash);
+
+        // Act
+        var response = await client.PostAsync("/connect/token", requestBody);
+
+        // Assert
+        Assert.True(response.IsSuccessStatusCode);
+        var content = await response.Content.ReadAsStringAsync();
+        Assert.Contains(OidcConstants.TokenResponse.AccessToken, content);
     }
 
     [Fact]
