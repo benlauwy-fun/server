@@ -21,7 +21,9 @@ using Bit.Core.Services;
 using Bit.Core.Test.AutoFixture.CipherFixtures;
 using Bit.Core.Utilities;
 using Bit.Core.Vault.Entities;
+using Bit.Core.Vault.Enums;
 using Bit.Core.Vault.Models.Data;
+using Bit.Core.Vault.Queries;
 using Bit.Core.Vault.Repositories;
 using Bit.Core.Vault.Services;
 using Bit.Test.Common.AutoFixture;
@@ -3554,5 +3556,205 @@ public class CipherServiceTests
 
         await sutProvider.GetDependency<ICipherRepository>()
             .DidNotReceiveWithAnyArgs().RestoreAsync(default!, default);
+    }
+
+    private const string _storedLoginData =
+        "{\"Name\":\"2.name\",\"Username\":\"2.user\",\"Password\":\"2.stored-password\"," +
+        "\"PasswordRevisionDate\":\"2024-01-01T00:00:00Z\",\"Totp\":\"2.stored-totp\"," +
+        "\"Fido2Credentials\":[{\"CredentialId\":\"2.stored-passkey\"}]," +
+        "\"PasswordHistory\":[{\"Password\":\"2.old\",\"LastUsedDate\":\"2023-01-01T00:00:00Z\"}]," +
+        "\"Fields\":[{\"Type\":0,\"Name\":\"2.text\",\"Value\":\"2.text-value\"}," +
+        "{\"Type\":1,\"Name\":\"2.hidden\",\"Value\":\"2.stored-hidden\"}]}";
+
+    private const string _attackerLoginData =
+        "{\"Name\":\"2.new-name\",\"Username\":\"2.new-user\",\"Password\":\"2.attacker-password\"," +
+        "\"totp\":\"2.attacker-totp\",\"Fido2Credentials\":[],\"PasswordHistory\":[]," +
+        "\"Fields\":[{\"Type\":0,\"Name\":\"2.text\",\"Value\":\"2.new-text-value\"}," +
+        "{\"Type\":1,\"Name\":\"2.hidden\",\"Value\":\"2.attacker-hidden\"}]}";
+
+    private static (CipherDetails Cipher, Guid SavingUserId) SetupOrganizationLoginUpdate(
+        SutProvider<CipherService> sutProvider, bool viewPassword, string? storedKey = null, string? newKey = null,
+        string storedData = _storedLoginData, string newData = _attackerLoginData)
+    {
+        var organizationId = Guid.NewGuid();
+        var savingUserId = Guid.NewGuid();
+        var stored = new Cipher
+        {
+            Id = Guid.NewGuid(),
+            OrganizationId = organizationId,
+            Type = CipherType.Login,
+            Data = storedData,
+            Key = storedKey,
+        };
+        var cipher = new CipherDetails
+        {
+            Id = stored.Id,
+            OrganizationId = organizationId,
+            Type = CipherType.Login,
+            Data = newData,
+            Key = newKey,
+            Edit = true,
+            ViewPassword = viewPassword,
+        };
+
+        sutProvider.GetDependency<ICipherRepository>().GetByIdAsync(stored.Id).Returns(stored);
+        sutProvider.GetDependency<ICipherRepository>().GetCanEditByIdAsync(savingUserId, stored.Id).Returns(true);
+        sutProvider.GetDependency<IGetCipherPermissionsForUserQuery>().GetByOrganization(organizationId)
+            .Returns(new Dictionary<Guid, OrganizationCipherPermission>
+            {
+                [stored.Id] = new()
+                {
+                    Id = stored.Id,
+                    OrganizationId = organizationId,
+                    Read = true,
+                    Edit = true,
+                    ViewPassword = viewPassword,
+                },
+            });
+        return (cipher, savingUserId);
+    }
+
+    [Theory, BitAutoData]
+    public async Task SaveDetailsAsync_HidePasswordsMember_PreservesStoredSecrets(SutProvider<CipherService> sutProvider)
+    {
+        var (cipher, savingUserId) = SetupOrganizationLoginUpdate(sutProvider, viewPassword: false);
+
+        await sutProvider.Sut.SaveDetailsAsync(cipher, savingUserId, null);
+
+        await sutProvider.GetDependency<ICipherRepository>().Received(1).ReplaceAsync(cipher);
+        var saved = JsonSerializer.Deserialize<CipherLoginData>(cipher.Data)!;
+        Assert.Equal("2.new-name", saved.Name);
+        Assert.Equal("2.new-user", saved.Username);
+        Assert.Equal("2.stored-password", saved.Password);
+        Assert.Equal("2.stored-totp", saved.Totp);
+        Assert.Equal(new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc), saved.PasswordRevisionDate);
+        Assert.Equal("2.stored-passkey", Assert.Single(saved.Fido2Credentials).CredentialId);
+        Assert.Equal("2.old", Assert.Single(saved.PasswordHistory).Password);
+        Assert.Collection(saved.Fields,
+            f => Assert.Equal("2.new-text-value", f.Value),
+            f => Assert.Equal("2.stored-hidden", f.Value));
+        Assert.DoesNotContain("attacker", cipher.Data);
+    }
+
+    [Theory, BitAutoData]
+    public async Task SaveAsync_HidePasswordsMember_PreservesStoredSecrets(SutProvider<CipherService> sutProvider)
+    {
+        var (details, savingUserId) = SetupOrganizationLoginUpdate(sutProvider, viewPassword: false);
+        var cipher = details.Clone();
+
+        await sutProvider.Sut.SaveAsync(cipher, savingUserId, null);
+
+        await sutProvider.GetDependency<ICipherRepository>().Received(1).ReplaceAsync(cipher);
+        var saved = JsonSerializer.Deserialize<CipherLoginData>(cipher.Data)!;
+        Assert.Equal("2.stored-password", saved.Password);
+        Assert.Equal("2.stored-totp", saved.Totp);
+        Assert.Single(saved.Fido2Credentials);
+    }
+
+    [Theory, BitAutoData]
+    public async Task SaveDetailsAsync_ViewPasswordMember_SavesChangedSecrets(SutProvider<CipherService> sutProvider)
+    {
+        var (cipher, savingUserId) = SetupOrganizationLoginUpdate(sutProvider, viewPassword: true);
+
+        await sutProvider.Sut.SaveDetailsAsync(cipher, savingUserId, null);
+
+        await sutProvider.GetDependency<ICipherRepository>().Received(1).ReplaceAsync(cipher);
+        Assert.Equal(_attackerLoginData, cipher.Data);
+    }
+
+    [Theory, BitAutoData]
+    public async Task SaveAsync_AdminSave_SkipsTheHidePasswordsRule(SutProvider<CipherService> sutProvider)
+    {
+        var (details, savingUserId) = SetupOrganizationLoginUpdate(sutProvider, viewPassword: false);
+        var cipher = details.Clone();
+
+        await sutProvider.Sut.SaveAsync(cipher, savingUserId, null, skipPermissionCheck: true);
+
+        Assert.Equal(_attackerLoginData, cipher.Data);
+        await sutProvider.GetDependency<IGetCipherPermissionsForUserQuery>()
+            .DidNotReceiveWithAnyArgs().GetByOrganization(default);
+    }
+
+    [Theory]
+    [BitAutoData("add")]
+    [BitAutoData("remove")]
+    [BitAutoData("replace")]
+    public async Task SaveDetailsAsync_HidePasswordsMember_ChangingKey_Throws(
+        string keyChange, SutProvider<CipherService> sutProvider)
+    {
+        var (storedKey, newKey) = keyChange switch
+        {
+            "add" => ((string?)null, (string?)"2.new-key"),
+            "remove" => ("2.stored-key", null),
+            _ => ("2.stored-key", "2.new-key"),
+        };
+        var (cipher, savingUserId) = SetupOrganizationLoginUpdate(sutProvider, false, storedKey, newKey);
+
+        await Assert.ThrowsAsync<BadRequestException>(() => sutProvider.Sut.SaveDetailsAsync(cipher, savingUserId, null));
+
+        await sutProvider.GetDependency<ICipherRepository>().DidNotReceiveWithAnyArgs().ReplaceAsync(default(CipherDetails)!);
+    }
+
+    [Theory]
+    [BitAutoData(true)]
+    [BitAutoData(false)]
+    public async Task SaveDetailsAsync_HidePasswordsMember_BlobEncryptedData_Throws(
+        bool storedIsBlob, SutProvider<CipherService> sutProvider)
+    {
+        const string blob = "{\"format_version\":1,\"data\":\"2.opaque\"}";
+        var (cipher, savingUserId) = SetupOrganizationLoginUpdate(sutProvider, false,
+            storedData: storedIsBlob ? blob : _storedLoginData,
+            newData: storedIsBlob ? _attackerLoginData : blob);
+
+        await Assert.ThrowsAsync<BadRequestException>(() => sutProvider.Sut.SaveDetailsAsync(cipher, savingUserId, null));
+
+        await sutProvider.GetDependency<ICipherRepository>().DidNotReceiveWithAnyArgs().ReplaceAsync(default(CipherDetails)!);
+    }
+
+    [Theory, BitAutoData]
+    public async Task SaveDetailsAsync_HidePasswordsMember_UnchangedKey_PreservesStoredSecrets(
+        SutProvider<CipherService> sutProvider)
+    {
+        var (cipher, savingUserId) = SetupOrganizationLoginUpdate(sutProvider, false, "2.stored-key", "2.stored-key");
+
+        await sutProvider.Sut.SaveDetailsAsync(cipher, savingUserId, null);
+
+        await sutProvider.GetDependency<ICipherRepository>().Received(1).ReplaceAsync(cipher);
+        Assert.Equal("2.stored-password", JsonSerializer.Deserialize<CipherLoginData>(cipher.Data)!.Password);
+    }
+
+    [Theory, BitAutoData]
+    public async Task SaveDetailsAsync_HidePasswordsMember_KeepsUntypedField(SutProvider<CipherService> sutProvider)
+    {
+        var (cipher, savingUserId) = SetupOrganizationLoginUpdate(sutProvider, false,
+            newData: "{\"Name\":\"2.new-name\",\"Fields\":[{\"Name\":\"2.untyped\",\"Value\":\"2.untyped-value\"}]}");
+
+        await sutProvider.Sut.SaveDetailsAsync(cipher, savingUserId, null);
+
+        var saved = JsonSerializer.Deserialize<CipherLoginData>(cipher.Data)!;
+        Assert.Collection(saved.Fields,
+            f => Assert.Equal("2.untyped-value", f.Value),
+            f => Assert.Equal("2.stored-hidden", f.Value));
+    }
+
+    [Theory, BitAutoData]
+    public async Task SaveDetailsAsync_HidePasswordsMember_DropsNullTypedField(SutProvider<CipherService> sutProvider)
+    {
+        var (cipher, savingUserId) = SetupOrganizationLoginUpdate(sutProvider, false,
+            newData: "{\"Name\":\"2.new-name\",\"fields\":[{\"Type\":null,\"Name\":\"2.n\",\"Value\":\"2.v\"}]}");
+
+        await sutProvider.Sut.SaveDetailsAsync(cipher, savingUserId, null);
+
+        var saved = JsonSerializer.Deserialize<CipherLoginData>(cipher.Data)!;
+        Assert.Equal("2.stored-hidden", Assert.Single(saved.Fields).Value);
+    }
+
+    [Theory, BitAutoData]
+    public async Task SaveDetailsAsync_HidePasswordsMember_ChangingType_Throws(SutProvider<CipherService> sutProvider)
+    {
+        var (cipher, savingUserId) = SetupOrganizationLoginUpdate(sutProvider, viewPassword: false);
+        cipher.Type = CipherType.SecureNote;
+
+        await Assert.ThrowsAsync<BadRequestException>(() => sutProvider.Sut.SaveDetailsAsync(cipher, savingUserId, null));
     }
 }
