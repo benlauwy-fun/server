@@ -4,8 +4,10 @@ using Bit.Core.Billing.Commands;
 using Bit.Core.Billing.Constants;
 using Bit.Core.Billing.Extensions;
 using Bit.Core.Billing.Services;
+using Bit.Core.Billing.Subscriptions.Models;
 using Bit.Core.Billing.Subscriptions.Queries;
 using Bit.Core.Entities;
+using Bit.Core.Services;
 using Microsoft.Extensions.Logging;
 using OneOf.Types;
 using Stripe;
@@ -24,6 +26,7 @@ public class RestartSubscriptionCommand(
     ILogger<RestartSubscriptionCommand> logger,
     IGetOrganizationRestartQuery getOrganizationRestartQuery,
     IReplaceOrganizationAndUpdateCacheCommand replaceOrganizationAndUpdateCacheCommand,
+    IBraintreeService braintreeService,
     IStripeAdapter stripeAdapter,
     ISubscriberService subscriberService) : BaseBillingCommand<RestartSubscriptionCommand>(logger), IRestartSubscriptionCommand
 {
@@ -97,13 +100,31 @@ public class RestartSubscriptionCommand(
             TrialPeriodDays = 0
         };
 
+        var customer = await stripeAdapter.GetCustomerAsync(canceledSubscription.CustomerId);
+        var usingPayPal = customer.Metadata?.ContainsKey(MetadataKeys.BraintreeCustomerId) ?? false;
+
+        if (usingPayPal)
+        {
+            options.PaymentBehavior = PaymentBehavior.DefaultIncomplete;
+        }
+
         var subscription = await stripeAdapter.CreateSubscriptionAsync(options);
 
-        organization.GatewaySubscriptionId = subscription.Id;
-
-        if (subscription.Status is SubscriptionStatus.Active or SubscriptionStatus.Trialing)
+        if (usingPayPal && subscription.Status == SubscriptionStatus.Incomplete)
         {
-            organization.Enabled = true;
+            var invoice = await stripeAdapter.UpdateInvoiceAsync(subscription.LatestInvoiceId,
+                new InvoiceUpdateOptions { AutoAdvance = false, Expand = ["customer"] });
+
+            await braintreeService.PayInvoice(new OrganizationId(organization.Id), invoice);
+
+            subscription = await stripeAdapter.GetSubscriptionAsync(subscription.Id);
+        }
+
+        organization.GatewaySubscriptionId = subscription.Id;
+        organization.Enabled = subscription.Status is SubscriptionStatus.Active or SubscriptionStatus.Trialing;
+
+        if (organization.Enabled)
+        {
             organization.ExpirationDate = subscription.GetCurrentPeriodEnd();
         }
 

@@ -9,6 +9,7 @@ using Bit.Core.Billing.Subscriptions.Commands;
 using Bit.Core.Billing.Subscriptions.Queries;
 using Bit.Core.Entities;
 using Bit.Core.Exceptions;
+using Bit.Core.Services;
 using Bit.Core.Test.Billing.Mocks;
 using NSubstitute;
 using Stripe;
@@ -22,6 +23,7 @@ public class RestartSubscriptionCommandTests
 {
     private readonly IReplaceOrganizationAndUpdateCacheCommand _replaceOrganizationAndUpdateCacheCommand = Substitute.For<IReplaceOrganizationAndUpdateCacheCommand>();
     private readonly IPricingClient _pricingClient = Substitute.For<IPricingClient>();
+    private readonly IBraintreeService _braintreeService = Substitute.For<IBraintreeService>();
     private readonly IStripeAdapter _stripeAdapter = Substitute.For<IStripeAdapter>();
     private readonly ISubscriberService _subscriberService = Substitute.For<ISubscriberService>();
     private readonly RestartSubscriptionCommand _command;
@@ -32,8 +34,12 @@ public class RestartSubscriptionCommandTests
             Substitute.For<Microsoft.Extensions.Logging.ILogger<RestartSubscriptionCommand>>(),
             new GetOrganizationRestartQuery(_pricingClient),
             _replaceOrganizationAndUpdateCacheCommand,
+            _braintreeService,
             _stripeAdapter,
             _subscriberService);
+
+        _stripeAdapter.GetCustomerAsync(Arg.Any<string>(), Arg.Any<CustomerGetOptions>())
+            .Returns(new Customer { Id = "cus_123", Metadata = new Dictionary<string, string>() });
     }
 
     [Theory]
@@ -349,7 +355,7 @@ public class RestartSubscriptionCommandTests
         {
             Id = organizationId,
             PlanType = PlanType.EnterpriseAnnually,
-            Enabled = false
+            Enabled = true
         };
 
         var plan = MockPlans.Get(PlanType.EnterpriseAnnually);
@@ -443,6 +449,122 @@ public class RestartSubscriptionCommandTests
             org.Id == organizationId &&
             org.Enabled == true &&
             org.ExpirationDate == currentPeriodEnd));
+    }
+
+    [Theory]
+    [InlineData(SubscriptionStatus.Active, true)]
+    [InlineData(SubscriptionStatus.Incomplete, false)]
+    public async Task Run_Organization_PayPalCustomer_PaysFirstInvoiceWithBraintree(string statusAfterPayment, bool expectedEnabled)
+    {
+        var organizationId = Guid.NewGuid();
+        var currentPeriodEnd = DateTime.UtcNow.AddMonths(1);
+        var organization = new Organization
+        {
+            Id = organizationId,
+            PlanType = PlanType.EnterpriseAnnually,
+            Enabled = false
+        };
+
+        var plan = MockPlans.Get(PlanType.EnterpriseAnnually);
+
+        var existingSubscription = new Subscription
+        {
+            Status = SubscriptionStatus.Canceled,
+            CustomerId = "cus_123",
+            Items = new StripeList<SubscriptionItem>
+            {
+                Data =
+                [
+                    new SubscriptionItem { Price = new Price { Id = plan.PasswordManager.StripeSeatPlanId }, Quantity = 10 }
+                ]
+            },
+            Metadata = new Dictionary<string, string> { ["organizationId"] = organizationId.ToString() }
+        };
+
+        var payPalCustomer = new Customer
+        {
+            Id = "cus_123",
+            Metadata = new Dictionary<string, string> { [MetadataKeys.BraintreeCustomerId] = "bt_123" }
+        };
+
+        var createdSubscription = new Subscription
+        {
+            Id = "sub_new",
+            Status = SubscriptionStatus.Incomplete,
+            LatestInvoiceId = "in_123"
+        };
+
+        var subscriptionAfterPayment = new Subscription
+        {
+            Id = "sub_new",
+            Status = statusAfterPayment,
+            Items = new StripeList<SubscriptionItem>
+            {
+                Data = [new SubscriptionItem { CurrentPeriodEnd = currentPeriodEnd }]
+            }
+        };
+
+        var invoice = new Invoice { Id = "in_123", Customer = payPalCustomer };
+
+        _subscriberService.GetSubscription(organization).Returns(existingSubscription);
+        _pricingClient.ListPlans().Returns([plan]);
+        _stripeAdapter.GetCustomerAsync("cus_123", Arg.Any<CustomerGetOptions>()).Returns(payPalCustomer);
+        _stripeAdapter.CreateSubscriptionAsync(Arg.Any<SubscriptionCreateOptions>()).Returns(createdSubscription);
+        _stripeAdapter.UpdateInvoiceAsync("in_123", Arg.Any<InvoiceUpdateOptions>()).Returns(invoice);
+        _stripeAdapter.GetSubscriptionAsync("sub_new", Arg.Any<SubscriptionGetOptions>()).Returns(subscriptionAfterPayment);
+
+        var result = await _command.Run(organization);
+
+        Assert.True(result.IsT0);
+
+        await _stripeAdapter.Received(1).CreateSubscriptionAsync(Arg.Is<SubscriptionCreateOptions>(options =>
+            options.PaymentBehavior == PaymentBehavior.DefaultIncomplete));
+
+        await _braintreeService.Received(1).PayInvoice(
+            Arg.Is<Bit.Core.Billing.Subscriptions.Models.SubscriberId>(id => id.IsT1 && id.AsT1.Value == organizationId),
+            invoice);
+
+        await _replaceOrganizationAndUpdateCacheCommand.Received(1).RunAsync(Arg.Is<Organization>(org =>
+            org.GatewaySubscriptionId == "sub_new" &&
+            org.Enabled == expectedEnabled &&
+            org.ExpirationDate == (expectedEnabled ? currentPeriodEnd : null)));
+    }
+
+    [Fact]
+    public async Task Run_Organization_CardCustomer_DoesNotUseBraintree()
+    {
+        var organizationId = Guid.NewGuid();
+        var organization = new Organization { Id = organizationId, PlanType = PlanType.EnterpriseAnnually };
+
+        var plan = MockPlans.Get(PlanType.EnterpriseAnnually);
+
+        var existingSubscription = new Subscription
+        {
+            Status = SubscriptionStatus.Canceled,
+            CustomerId = "cus_123",
+            Items = new StripeList<SubscriptionItem>
+            {
+                Data =
+                [
+                    new SubscriptionItem { Price = new Price { Id = plan.PasswordManager.StripeSeatPlanId }, Quantity = 10 }
+                ]
+            },
+            Metadata = new Dictionary<string, string> { ["organizationId"] = organizationId.ToString() }
+        };
+
+        _subscriberService.GetSubscription(organization).Returns(existingSubscription);
+        _pricingClient.ListPlans().Returns([plan]);
+        _stripeAdapter.CreateSubscriptionAsync(Arg.Any<SubscriptionCreateOptions>())
+            .Returns(new Subscription { Id = "sub_new", Status = SubscriptionStatus.Incomplete, LatestInvoiceId = "in_123" });
+
+        var result = await _command.Run(organization);
+
+        Assert.True(result.IsT0);
+
+        await _stripeAdapter.Received(1).CreateSubscriptionAsync(Arg.Is<SubscriptionCreateOptions>(options =>
+            options.PaymentBehavior == null));
+        await _braintreeService.DidNotReceiveWithAnyArgs().PayInvoice(default!, default!);
+        await _stripeAdapter.DidNotReceiveWithAnyArgs().GetSubscriptionAsync(default!, default);
     }
 
     [Fact]
