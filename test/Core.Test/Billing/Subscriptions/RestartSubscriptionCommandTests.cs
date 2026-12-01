@@ -9,8 +9,10 @@ using Bit.Core.Billing.Subscriptions.Commands;
 using Bit.Core.Billing.Subscriptions.Queries;
 using Bit.Core.Entities;
 using Bit.Core.Exceptions;
+using Bit.Core.Services;
 using Bit.Core.Test.Billing.Mocks;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using Stripe;
 using Xunit;
 
@@ -22,6 +24,7 @@ public class RestartSubscriptionCommandTests
 {
     private readonly IReplaceOrganizationAndUpdateCacheCommand _replaceOrganizationAndUpdateCacheCommand = Substitute.For<IReplaceOrganizationAndUpdateCacheCommand>();
     private readonly IPricingClient _pricingClient = Substitute.For<IPricingClient>();
+    private readonly IBraintreeService _braintreeService = Substitute.For<IBraintreeService>();
     private readonly IStripeAdapter _stripeAdapter = Substitute.For<IStripeAdapter>();
     private readonly ISubscriberService _subscriberService = Substitute.For<ISubscriberService>();
     private readonly RestartSubscriptionCommand _command;
@@ -32,8 +35,12 @@ public class RestartSubscriptionCommandTests
             Substitute.For<Microsoft.Extensions.Logging.ILogger<RestartSubscriptionCommand>>(),
             new GetOrganizationRestartQuery(_pricingClient),
             _replaceOrganizationAndUpdateCacheCommand,
+            _braintreeService,
             _stripeAdapter,
             _subscriberService);
+
+        _stripeAdapter.GetCustomerAsync(Arg.Any<string>(), Arg.Any<CustomerGetOptions>())
+            .Returns(new Customer { Id = "cus_123", Metadata = new Dictionary<string, string>() });
     }
 
     [Theory]
@@ -251,6 +258,7 @@ public class RestartSubscriptionCommandTests
         var newSubscription = new Subscription
         {
             Id = "sub_new",
+            Status = SubscriptionStatus.Active,
             Items = new StripeList<SubscriptionItem>
             {
                 Data = [new SubscriptionItem { CurrentPeriodEnd = currentPeriodEnd }]
@@ -314,6 +322,7 @@ public class RestartSubscriptionCommandTests
         var newSubscription = new Subscription
         {
             Id = "sub_new",
+            Status = SubscriptionStatus.Active,
             Items = new StripeList<SubscriptionItem>
             {
                 Data = [new SubscriptionItem { CurrentPeriodEnd = currentPeriodEnd }]
@@ -334,6 +343,304 @@ public class RestartSubscriptionCommandTests
         await _replaceOrganizationAndUpdateCacheCommand.Received(1).RunAsync(Arg.Is<Organization>(org =>
             org.GatewaySubscriptionId == "sub_new" &&
             org.Enabled == true));
+    }
+
+    [Theory]
+    [InlineData(SubscriptionStatus.Incomplete)]
+    [InlineData(SubscriptionStatus.PastDue)]
+    [InlineData(SubscriptionStatus.Unpaid)]
+    public async Task Run_Organization_NewSubscriptionNotPaid_DoesNotEnableOrganization(string newStatus)
+    {
+        var organizationId = Guid.NewGuid();
+        var organization = new Organization
+        {
+            Id = organizationId,
+            PlanType = PlanType.EnterpriseAnnually,
+            Enabled = true
+        };
+
+        var plan = MockPlans.Get(PlanType.EnterpriseAnnually);
+
+        var existingSubscription = new Subscription
+        {
+            Status = SubscriptionStatus.Canceled,
+            CustomerId = "cus_123",
+            Items = new StripeList<SubscriptionItem>
+            {
+                Data =
+                [
+                    new SubscriptionItem { Price = new Price { Id = plan.PasswordManager.StripeSeatPlanId }, Quantity = 10 }
+                ]
+            },
+            Metadata = new Dictionary<string, string> { ["organizationId"] = organizationId.ToString() }
+        };
+
+        var newSubscription = new Subscription
+        {
+            Id = "sub_new",
+            Status = newStatus,
+            Items = new StripeList<SubscriptionItem>
+            {
+                Data = [new SubscriptionItem { CurrentPeriodEnd = DateTime.UtcNow.AddMonths(1) }]
+            }
+        };
+
+        _subscriberService.GetSubscription(organization).Returns(existingSubscription);
+        _pricingClient.ListPlans().Returns([plan]);
+        _stripeAdapter.CreateSubscriptionAsync(Arg.Any<SubscriptionCreateOptions>()).Returns(newSubscription);
+
+        var result = await _command.Run(organization);
+
+        Assert.True(result.IsT0);
+
+        await _replaceOrganizationAndUpdateCacheCommand.Received(1).RunAsync(Arg.Is<Organization>(org =>
+            org.Id == organizationId &&
+            org.GatewaySubscriptionId == "sub_new" &&
+            org.Enabled == false &&
+            org.ExpirationDate == null));
+    }
+
+    [Fact]
+    public async Task Run_Organization_NewSubscriptionTrialing_EnablesOrganization()
+    {
+        var organizationId = Guid.NewGuid();
+        var currentPeriodEnd = DateTime.UtcNow.AddMonths(1);
+        var organization = new Organization
+        {
+            Id = organizationId,
+            PlanType = PlanType.EnterpriseAnnually,
+            Enabled = false
+        };
+
+        var plan = MockPlans.Get(PlanType.EnterpriseAnnually);
+
+        var existingSubscription = new Subscription
+        {
+            Status = SubscriptionStatus.Canceled,
+            CustomerId = "cus_123",
+            Items = new StripeList<SubscriptionItem>
+            {
+                Data =
+                [
+                    new SubscriptionItem { Price = new Price { Id = plan.PasswordManager.StripeSeatPlanId }, Quantity = 10 }
+                ]
+            },
+            Metadata = new Dictionary<string, string> { ["organizationId"] = organizationId.ToString() }
+        };
+
+        var newSubscription = new Subscription
+        {
+            Id = "sub_new",
+            Status = SubscriptionStatus.Trialing,
+            Items = new StripeList<SubscriptionItem>
+            {
+                Data = [new SubscriptionItem { CurrentPeriodEnd = currentPeriodEnd }]
+            }
+        };
+
+        _subscriberService.GetSubscription(organization).Returns(existingSubscription);
+        _pricingClient.ListPlans().Returns([plan]);
+        _stripeAdapter.CreateSubscriptionAsync(Arg.Any<SubscriptionCreateOptions>()).Returns(newSubscription);
+
+        var result = await _command.Run(organization);
+
+        Assert.True(result.IsT0);
+
+        await _replaceOrganizationAndUpdateCacheCommand.Received(1).RunAsync(Arg.Is<Organization>(org =>
+            org.Id == organizationId &&
+            org.Enabled == true &&
+            org.ExpirationDate == currentPeriodEnd));
+    }
+
+    [Theory]
+    [InlineData(SubscriptionStatus.Active, true)]
+    [InlineData(SubscriptionStatus.Incomplete, false)]
+    public async Task Run_Organization_PayPalCustomer_PaysFirstInvoiceWithBraintree(string statusAfterPayment, bool expectedEnabled)
+    {
+        var organizationId = Guid.NewGuid();
+        var currentPeriodEnd = DateTime.UtcNow.AddMonths(1);
+        var organization = new Organization
+        {
+            Id = organizationId,
+            PlanType = PlanType.EnterpriseAnnually,
+            Enabled = false
+        };
+
+        var plan = MockPlans.Get(PlanType.EnterpriseAnnually);
+
+        var existingSubscription = new Subscription
+        {
+            Status = SubscriptionStatus.Canceled,
+            CustomerId = "cus_123",
+            Items = new StripeList<SubscriptionItem>
+            {
+                Data =
+                [
+                    new SubscriptionItem { Price = new Price { Id = plan.PasswordManager.StripeSeatPlanId }, Quantity = 10 }
+                ]
+            },
+            Metadata = new Dictionary<string, string> { ["organizationId"] = organizationId.ToString() }
+        };
+
+        var payPalCustomer = new Customer
+        {
+            Id = "cus_123",
+            Metadata = new Dictionary<string, string> { [MetadataKeys.BraintreeCustomerId] = "bt_123" }
+        };
+
+        var createdSubscription = new Subscription
+        {
+            Id = "sub_new",
+            Status = SubscriptionStatus.Incomplete,
+            LatestInvoiceId = "in_123"
+        };
+
+        var subscriptionAfterPayment = new Subscription
+        {
+            Id = "sub_new",
+            Status = statusAfterPayment,
+            Items = new StripeList<SubscriptionItem>
+            {
+                Data = [new SubscriptionItem { CurrentPeriodEnd = currentPeriodEnd }]
+            }
+        };
+
+        var invoice = new Invoice { Id = "in_123", Customer = payPalCustomer };
+
+        _subscriberService.GetSubscription(organization).Returns(existingSubscription);
+        _pricingClient.ListPlans().Returns([plan]);
+        _stripeAdapter.GetCustomerAsync("cus_123", Arg.Any<CustomerGetOptions>()).Returns(payPalCustomer);
+        _stripeAdapter.CreateSubscriptionAsync(Arg.Any<SubscriptionCreateOptions>()).Returns(createdSubscription);
+        _stripeAdapter.UpdateInvoiceAsync("in_123", Arg.Any<InvoiceUpdateOptions>()).Returns(invoice);
+        _stripeAdapter.GetSubscriptionAsync("sub_new", Arg.Any<SubscriptionGetOptions>()).Returns(subscriptionAfterPayment);
+
+        var result = await _command.Run(organization);
+
+        Assert.True(result.IsT0);
+
+        await _stripeAdapter.Received(1).CreateSubscriptionAsync(Arg.Is<SubscriptionCreateOptions>(options =>
+            options.PaymentBehavior == PaymentBehavior.DefaultIncomplete));
+
+        await _braintreeService.Received(1).PayInvoice(
+            Arg.Is<Bit.Core.Billing.Subscriptions.Models.SubscriberId>(id => id.IsT1 && id.AsT1.Value == organizationId),
+            invoice);
+
+        Assert.Equal("sub_new", organization.GatewaySubscriptionId);
+        Assert.Equal(expectedEnabled, organization.Enabled);
+        Assert.Equal(expectedEnabled ? currentPeriodEnd : null, organization.ExpirationDate);
+        await _replaceOrganizationAndUpdateCacheCommand.Received(2).RunAsync(organization);
+    }
+
+    [Fact]
+    public async Task Run_Organization_PayPalCustomer_SavesNewSubscriptionBeforePaying()
+    {
+        var organizationId = Guid.NewGuid();
+        var organization = new Organization
+        {
+            Id = organizationId,
+            PlanType = PlanType.EnterpriseAnnually,
+            GatewaySubscriptionId = "sub_canceled",
+            Enabled = true
+        };
+
+        var plan = MockPlans.Get(PlanType.EnterpriseAnnually);
+
+        var existingSubscription = new Subscription
+        {
+            Id = "sub_canceled",
+            Status = SubscriptionStatus.Canceled,
+            CustomerId = "cus_123",
+            Items = new StripeList<SubscriptionItem>
+            {
+                Data =
+                [
+                    new SubscriptionItem { Price = new Price { Id = plan.PasswordManager.StripeSeatPlanId }, Quantity = 10 }
+                ]
+            },
+            Metadata = new Dictionary<string, string> { ["organizationId"] = organizationId.ToString() }
+        };
+
+        var payPalCustomer = new Customer
+        {
+            Id = "cus_123",
+            Metadata = new Dictionary<string, string> { [MetadataKeys.BraintreeCustomerId] = "bt_123" }
+        };
+
+        var invoice = new Invoice { Id = "in_123", Customer = payPalCustomer };
+
+        _subscriberService.GetSubscription(organization).Returns(existingSubscription);
+        _pricingClient.ListPlans().Returns([plan]);
+        _stripeAdapter.GetCustomerAsync("cus_123", Arg.Any<CustomerGetOptions>()).Returns(payPalCustomer);
+        _stripeAdapter.CreateSubscriptionAsync(Arg.Any<SubscriptionCreateOptions>()).Returns(new Subscription
+        {
+            Id = "sub_new",
+            Status = SubscriptionStatus.Incomplete,
+            LatestInvoiceId = "in_123"
+        });
+        _stripeAdapter.UpdateInvoiceAsync("in_123", Arg.Any<InvoiceUpdateOptions>()).Returns(invoice);
+        _stripeAdapter.GetSubscriptionAsync("sub_new", Arg.Any<SubscriptionGetOptions>())
+            .ThrowsAsync(new Exception("Stripe unavailable"));
+
+        string? savedSubscriptionIdBeforePayment = null;
+        bool? savedEnabledBeforePayment = null;
+        _replaceOrganizationAndUpdateCacheCommand
+            .When(command => command.RunAsync(Arg.Any<Organization>()))
+            .Do(callInfo =>
+            {
+                var saved = callInfo.Arg<Organization>();
+                savedSubscriptionIdBeforePayment = saved.GatewaySubscriptionId;
+                savedEnabledBeforePayment = saved.Enabled;
+            });
+        _braintreeService
+            .When(service => service.PayInvoice(Arg.Any<Bit.Core.Billing.Subscriptions.Models.SubscriberId>(), invoice))
+            .Do(_ => Assert.Equal("sub_new", savedSubscriptionIdBeforePayment));
+
+        var result = await _command.Run(organization);
+
+        Assert.True(result.IsT3);
+
+        await _braintreeService.Received(1).PayInvoice(
+            Arg.Any<Bit.Core.Billing.Subscriptions.Models.SubscriberId>(), invoice);
+        await _replaceOrganizationAndUpdateCacheCommand.Received(1).RunAsync(organization);
+        Assert.Equal("sub_new", savedSubscriptionIdBeforePayment);
+        Assert.False(savedEnabledBeforePayment);
+    }
+
+    [Fact]
+    public async Task Run_Organization_CardCustomer_DoesNotUseBraintree()
+    {
+        var organizationId = Guid.NewGuid();
+        var organization = new Organization { Id = organizationId, PlanType = PlanType.EnterpriseAnnually };
+
+        var plan = MockPlans.Get(PlanType.EnterpriseAnnually);
+
+        var existingSubscription = new Subscription
+        {
+            Status = SubscriptionStatus.Canceled,
+            CustomerId = "cus_123",
+            Items = new StripeList<SubscriptionItem>
+            {
+                Data =
+                [
+                    new SubscriptionItem { Price = new Price { Id = plan.PasswordManager.StripeSeatPlanId }, Quantity = 10 }
+                ]
+            },
+            Metadata = new Dictionary<string, string> { ["organizationId"] = organizationId.ToString() }
+        };
+
+        _subscriberService.GetSubscription(organization).Returns(existingSubscription);
+        _pricingClient.ListPlans().Returns([plan]);
+        _stripeAdapter.CreateSubscriptionAsync(Arg.Any<SubscriptionCreateOptions>())
+            .Returns(new Subscription { Id = "sub_new", Status = SubscriptionStatus.Incomplete, LatestInvoiceId = "in_123" });
+
+        var result = await _command.Run(organization);
+
+        Assert.True(result.IsT0);
+
+        await _stripeAdapter.Received(1).CreateSubscriptionAsync(Arg.Is<SubscriptionCreateOptions>(options =>
+            options.PaymentBehavior == null));
+        await _braintreeService.DidNotReceiveWithAnyArgs().PayInvoice(default!, default!);
+        await _stripeAdapter.DidNotReceiveWithAnyArgs().GetSubscriptionAsync(default!, default);
     }
 
     [Fact]
@@ -367,6 +674,7 @@ public class RestartSubscriptionCommandTests
         var newSubscription = new Subscription
         {
             Id = "sub_new_2",
+            Status = SubscriptionStatus.Active,
             Items = new StripeList<SubscriptionItem>
             {
                 Data = [new SubscriptionItem { CurrentPeriodEnd = currentPeriodEnd }]
@@ -427,6 +735,7 @@ public class RestartSubscriptionCommandTests
         var newSubscription = new Subscription
         {
             Id = "sub_new_3",
+            Status = SubscriptionStatus.Active,
             Items = new StripeList<SubscriptionItem>
             {
                 Data = [new SubscriptionItem { CurrentPeriodEnd = currentPeriodEnd }]
@@ -490,6 +799,7 @@ public class RestartSubscriptionCommandTests
         var newSubscription = new Subscription
         {
             Id = "sub_upgraded",
+            Status = SubscriptionStatus.Active,
             Items = new StripeList<SubscriptionItem>
             {
                 Data = [new SubscriptionItem { CurrentPeriodEnd = currentPeriodEnd }]
@@ -572,6 +882,7 @@ public class RestartSubscriptionCommandTests
         var newSubscription = new Subscription
         {
             Id = "sub_complex",
+            Status = SubscriptionStatus.Active,
             Items = new StripeList<SubscriptionItem>
             {
                 Data = [new SubscriptionItem { CurrentPeriodEnd = currentPeriodEnd }]
@@ -632,6 +943,7 @@ public class RestartSubscriptionCommandTests
         var newSubscription = new Subscription
         {
             Id = "sub_sm",
+            Status = SubscriptionStatus.Active,
             Items = new StripeList<SubscriptionItem>
             {
                 Data = [new SubscriptionItem { CurrentPeriodEnd = currentPeriodEnd }]
@@ -698,6 +1010,7 @@ public class RestartSubscriptionCommandTests
         var newSubscription = new Subscription
         {
             Id = "sub_grace_new",
+            Status = SubscriptionStatus.Active,
             Items = new StripeList<SubscriptionItem>
             {
                 Data = [new SubscriptionItem { CurrentPeriodEnd = currentPeriodEnd }]
@@ -750,6 +1063,7 @@ public class RestartSubscriptionCommandTests
         var newSubscription = new Subscription
         {
             Id = "sub_teams_new",
+            Status = SubscriptionStatus.Active,
             Items = new StripeList<SubscriptionItem>
             {
                 Data = [new SubscriptionItem { CurrentPeriodEnd = currentPeriodEnd }]
