@@ -721,8 +721,10 @@ public class AdminRecoverAccountCommandTests
     }
 
     [Theory]
-    [BitAutoData]
-    public async Task RecoverAccountAsync_ResetMasterPassword_KeepsMembershipWhenOrganizationWouldHaveNoConfirmedOwner(
+    [BitAutoData(true)]
+    [BitAutoData(false)]
+    public async Task RecoverAccountAsync_ResetMasterPassword_RefusesWhenUserIsSoleConfirmedOwnerOfAnotherOrganization(
+        bool multiOrgCheckEnabled,
         string newMasterPassword,
         string key,
         Organization organization,
@@ -737,10 +739,15 @@ public class AdminRecoverAccountCommandTests
         SetupUser(sutProvider, user, organizationUser);
         SetupSuccessfulPasswordUpdate(sutProvider, user, newMasterPassword);
         SetupPolicy(sutProvider, user);
-        EnableMultiOrgCheck(sutProvider);
+        if (multiOrgCheckEnabled)
+        {
+            EnableMultiOrgCheck(sutProvider);
+        }
 
+        var originalKey = user.Key;
         organizationUser.OrganizationId = organization.Id;
         soleOwnerMembership.Type = OrganizationUserType.Owner;
+        soleOwnerMembership.Status = OrganizationUserStatusType.Confirmed;
         SetupMemberships(sutProvider, user, organizationUser, otherMembership, soleOwnerMembership);
         SetupHasConfirmedOwnersExcept(sutProvider, hasOtherOwners: true);
         sutProvider.GetDependency<IHasConfirmedOwnersExceptQuery>()
@@ -756,19 +763,18 @@ public class AdminRecoverAccountCommandTests
         var result = await sutProvider.Sut.RecoverAccountAsync(request);
 
         // Assert
-        Assert.True(result.IsSuccess);
+        Assert.True(result.IsError);
+        Assert.IsType<SoleOwnerOfAnotherOrganizationError>(result.AsError);
 
         // Same check as the remove command: a confirmed provider counts as an owner.
         await sutProvider.GetDependency<IHasConfirmedOwnersExceptQuery>().Received(1).HasConfirmedOwnersExceptAsync(
             soleOwnerMembership.OrganizationId, Arg.Is<IEnumerable<Guid>>(ids => ids.Single() == soleOwnerMembership.Id), true);
 
-        var removeOrganizationUserCommand = sutProvider.GetDependency<IRemoveOrganizationUserCommand>();
-        await removeOrganizationUserCommand.Received(1).RemoveUsersAsync(
-            otherMembership.OrganizationId, Arg.Is<IEnumerable<Guid>>(ids => ids.Single() == otherMembership.Id), null);
-        await removeOrganizationUserCommand.DidNotReceive().RemoveUsersAsync(
-            soleOwnerMembership.OrganizationId, Arg.Any<IEnumerable<Guid>>(), Arg.Any<Guid?>());
-
-        await sutProvider.GetDependency<IUserRepository>().Received(1).ReplaceAsync(user);
+        Assert.Equal(originalKey, user.Key);
+        await sutProvider.GetDependency<IUserService>().DidNotReceiveWithAnyArgs().UpdatePasswordHash(default!, default!);
+        await sutProvider.GetDependency<IRemoveOrganizationUserCommand>().DidNotReceiveWithAnyArgs()
+            .RemoveUsersAsync(default, default!, (Guid?)default);
+        await sutProvider.GetDependency<IUserRepository>().DidNotReceiveWithAnyArgs().ReplaceAsync(default!);
     }
 
     [Theory]
