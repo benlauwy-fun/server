@@ -152,6 +152,20 @@ public class OrganizationUserEmailChangeCommandTests
     }
 
     [Theory, BitAutoData]
+    public async Task ConfirmAsync_ReusedAfterEmailChangedAndChangedBack_Throws(
+        SutProvider<OrganizationUserEmailChangeCommand> sutProvider, User user, OrganizationUser organizationUser,
+        Guid organizationId)
+    {
+        ArrangeConfirmableChange(sutProvider, user, organizationUser, organizationId);
+        user.LastEmailChangeDate = DateTime.UtcNow;
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => sutProvider.Sut.ConfirmAsync(user, _token));
+
+        Assert.Equal(OrganizationUserEmailChangeCommand.InvalidTokenError, ex.Message);
+        await AssertEmailNotChangedAsync(sutProvider);
+    }
+
+    [Theory, BitAutoData]
     public async Task ConfirmAsync_MemberNowHasMasterPassword_Throws(
         SutProvider<OrganizationUserEmailChangeCommand> sutProvider, User user, OrganizationUser organizationUser,
         Guid organizationId)
