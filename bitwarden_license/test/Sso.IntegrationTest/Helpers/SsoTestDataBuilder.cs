@@ -74,6 +74,7 @@ public class SsoTestDataBuilder
     private bool _mockPricingClient = false;
     private Action<IStripeAdapter>? _stripeAdapterConfig;
     private X509Certificate2? _samlSigningCertificate;
+    private X509Certificate2? _samlDecryptionCertificate;
     private bool? _wantAssertionsSignedFlagEnabled;
     private bool? _rsa15DeprecationFlagEnabled;
     private int _rsa15DeprecationEmailCooldownInDays = 7;
@@ -326,6 +327,16 @@ public class SsoTestDataBuilder
         return this;
     }
 
+    /// <summary>
+    /// Sets <c>SpDecryptionCertificate</c> on the host's <see cref="SamlEnvironment"/>. Encrypt test
+    /// assertions to this certificate; the signing certificate never decrypts.
+    /// </summary>
+    public SsoTestDataBuilder WithSamlDecryptionCertificate(X509Certificate2 cert)
+    {
+        _samlDecryptionCertificate = cert;
+        return this;
+    }
+
     public async Task<SsoTestData> BuildAsync()
     {
         // Create factory
@@ -389,9 +400,13 @@ public class SsoTestDataBuilder
         }
 
         // 1.b Replace SamlEnvironment with a version that has a test SP signing certificate, if the test requests it
-        if (_samlSigningCertificate != null)
+        if (_samlSigningCertificate != null || _samlDecryptionCertificate != null)
         {
-            var samlEnvironment = new SamlEnvironment { SpSigningCertificate = _samlSigningCertificate };
+            var samlEnvironment = new SamlEnvironment
+            {
+                SpSigningCertificate = _samlSigningCertificate,
+                SpDecryptionCertificate = _samlDecryptionCertificate,
+            };
             factory.ConfigureServices(services =>
             {
                 services.RemoveAll<SamlEnvironment>();

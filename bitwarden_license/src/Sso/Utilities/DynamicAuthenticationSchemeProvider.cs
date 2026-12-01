@@ -398,7 +398,20 @@ public class DynamicAuthenticationSchemeProvider : AuthenticationSchemeProvider
         }
         if (_samlEnvironment.SpSigningCertificate != null)
         {
-            spOptions.ServiceCertificates.Add(_samlEnvironment.SpSigningCertificate);
+            // The signing certificate is the token-signing certificate, so it must never decrypt.
+            spOptions.ServiceCertificates.Add(new Sustainsys.Saml2.ServiceCertificate
+            {
+                Certificate = _samlEnvironment.SpSigningCertificate,
+                Use = Sustainsys.Saml2.CertificateUse.Signing,
+            });
+        }
+        if (_samlEnvironment.SpDecryptionCertificate != null)
+        {
+            spOptions.ServiceCertificates.Add(new Sustainsys.Saml2.ServiceCertificate
+            {
+                Certificate = _samlEnvironment.SpDecryptionCertificate,
+                Use = Sustainsys.Saml2.CertificateUse.Encryption,
+            });
         }
 
         var idpEntityId = new Sustainsys.Saml2.Metadata.EntityId(config.IdpEntityId);

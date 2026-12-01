@@ -74,33 +74,10 @@ public class Saml2OptionsExtensionsTests
         Assert.False(await options.CouldHandleAsync(Scheme, context));
     }
 
-    /// <summary>
-    /// When the request path is under the module path, a default identity provider exists,
-    /// and the query-provided scheme matches the evaluated scheme,
-    /// CouldHandleAsync should return true before it reads the body,
-    /// even if the body is not in an expected format.
-    /// </summary>
-    /// <seealso cref="CouldHandleAsync_SchemeQueryDoesNotMatchAndBodyIsInvalid_ParsesBodyAndReturnsFalse"/>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task CouldHandleAsync_SchemeQueryMatches_ReturnsTrueWithoutParsingBody(bool wantAssertionsSigned)
-    {
-        // Scheme matching behavior holds regardless of assertion signature enforcement.
-        var options = BuildOptions(wantAssertionsSigned: wantAssertionsSigned);
-        // control: A not-base64-encoded body should return false when Scheme does not match.
-        var context = BuildRawPostContext("SAMLResponse", "not-base64-at-all!!");
-        context.Request.QueryString = QueryString.Create("scheme", Scheme);
-        var formFeature = SpyOnForm(context);
-
-        Assert.True(await options.CouldHandleAsync(Scheme, context));
-        Assert.False(WasFormRead(formFeature));
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task CouldHandleAsync_SchemeQueryMatchesAndBodyIsInvalidAndRsa15DeprecationFlagOn_ParsesBodyAndReturnsFalse(
+    public async Task CouldHandleAsync_SchemeQueryMatchesAndBodyIsInvalid_ParsesBodyAndReturnsFalse(
         bool wantAssertionsSigned)
     {
         // The scheme shortcut applies only to a request without a SAML message. The post binding
@@ -119,7 +96,6 @@ public class Saml2OptionsExtensionsTests
     /// CouldHandleAsync should parse the request body.
     /// When the body is not in an expected format, it should return false.
     /// </summary>
-    /// <seealso cref="CouldHandleAsync_SchemeQueryMatches_ReturnsTrueWithoutParsingBody"/>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -174,7 +150,6 @@ public class Saml2OptionsExtensionsTests
         // Both decline the scheme quietly.
         var options = BuildOptions(wantAssertionsSigned: false);
         var context = BuildGetContext("SAMLRequest", payload, rsa15DeprecationFlag);
-        // The scheme check reads the query on every request. Only the legacy GET branch reads SAMLRequest.
         var query = Substitute.For<IQueryCollection>();
         query["SAMLRequest"].Returns(new StringValues(payload));
         var queryFeature = Substitute.For<IQueryFeature>();
@@ -182,10 +157,6 @@ public class Saml2OptionsExtensionsTests
         context.Features.Set(queryFeature);
 
         Assert.False(await options.CouldHandleAsync(Scheme, context));
-        if (!rsa15DeprecationFlag)
-        {
-            _ = query.Received()["SAMLRequest"];
-        }
     }
 
     [Theory]
@@ -220,7 +191,6 @@ public class Saml2OptionsExtensionsTests
 
     [Theory]
     [InlineData(EncryptedXml.XmlEncRSAOAEPUrl)]
-    [InlineData(EncryptedXml.XmlEncRSA15Url)]
     public async Task CouldHandleAsync_EncryptedAndSignedAssertionAndWantAssertionsSigned_DoesNotThrow(
         string keyTransportAlgorithm)
     {
@@ -241,7 +211,6 @@ public class Saml2OptionsExtensionsTests
 
     [Theory]
     [InlineData(EncryptedXml.XmlEncRSAOAEPUrl)]
-    [InlineData(EncryptedXml.XmlEncRSA15Url)]
     public async Task CouldHandleAsync_EncryptedButUnsignedAssertionAndWantAssertionsSigned_Throws(
         string keyTransportAlgorithm)
     {
@@ -326,13 +295,15 @@ public class Saml2OptionsExtensionsTests
     [Theory]
     [InlineData(7)]
     [InlineData(1)]
-    public async Task CouldHandleAsync_Rsa15WithPositiveCooldown_QueuesNoticeForTheSchemeOrganization(int cooldownInDays)
+    public async Task CouldHandleAsync_Rsa15WithPositiveCooldown_QueuesNoticeThenThrows(int cooldownInDays)
     {
         var options = BuildOptions(wantAssertionsSigned: false);
         var testContext = BuildPostContext(
             BuildResponseXml(BuildEncryptedAssertion(RsaPkcs1)), rsa15EmailCooldownInDays: cooldownInDays);
 
-        Assert.True(await options.CouldHandleAsync(Scheme, testContext.Context));
+        var exception = await Assert.ThrowsAsync<Exception>(
+            () => options.CouldHandleAsync(Scheme, testContext.Context));
+        Assert.Equal(Saml2EncryptedAssertionInspector.KeyTransportAlgorithmNotAcceptedMessage, exception.Message);
 
         testContext.Notifier.Received(1).TryQueue(OrganizationId);
     }
@@ -346,7 +317,9 @@ public class Saml2OptionsExtensionsTests
         var testContext = BuildPostContext(
             BuildResponseXml(BuildEncryptedAssertion(RsaPkcs1)), rsa15EmailCooldownInDays: cooldownInDays);
 
-        Assert.True(await options.CouldHandleAsync(Scheme, testContext.Context));
+        var exception = await Assert.ThrowsAsync<Exception>(
+            () => options.CouldHandleAsync(Scheme, testContext.Context));
+        Assert.Equal(Saml2EncryptedAssertionInspector.KeyTransportAlgorithmNotAcceptedMessage, exception.Message);
 
         testContext.Notifier.DidNotReceiveWithAnyArgs().TryQueue(default);
     }
@@ -385,13 +358,15 @@ public class Saml2OptionsExtensionsTests
         var testContext = BuildPostContext(
             BuildResponseXml(BuildEncryptedAssertion(RsaPkcs1)));
 
-        Assert.True(await options.CouldHandleAsync("test-scheme", testContext.Context));
+        var exception = await Assert.ThrowsAsync<Exception>(
+            () => options.CouldHandleAsync("test-scheme", testContext.Context));
+        Assert.Equal(Saml2EncryptedAssertionInspector.KeyTransportAlgorithmNotAcceptedMessage, exception.Message);
 
         testContext.Notifier.DidNotReceiveWithAnyArgs().TryQueue(default);
     }
 
     [Fact]
-    public async Task CouldHandleAsync_NotifierThrows_StillReturnsTrue()
+    public async Task CouldHandleAsync_NotifierThrows_StillThrowsTheGateMessage()
     {
         var options = BuildOptions(wantAssertionsSigned: false);
         var testContext = BuildPostContext(
@@ -399,19 +374,21 @@ public class Saml2OptionsExtensionsTests
         testContext.Notifier.When(n => n.TryQueue(Arg.Any<Guid>()))
             .Do(_ => throw new InvalidOperationException("notifier failure"));
 
-        Assert.True(await options.CouldHandleAsync(Scheme, testContext.Context));
+        var exception = await Assert.ThrowsAsync<Exception>(
+            () => options.CouldHandleAsync(Scheme, testContext.Context));
+        Assert.Equal(Saml2EncryptedAssertionInspector.KeyTransportAlgorithmNotAcceptedMessage, exception.Message);
 
         testContext.Notifier.Received(1).TryQueue(OrganizationId);
     }
 
     [Theory]
-    [InlineData(false, "Cannot verify SAML assertion signature.")]
+    [InlineData(false, Saml2EncryptedAssertionInspector.KeyTransportAlgorithmNotAcceptedMessage)]
     [InlineData(true, Saml2EncryptedAssertionInspector.KeyTransportAlgorithmNotAcceptedMessage)]
     public async Task CouldHandleAsync_Rsa15WithUnsignedAssertion_ThrowsTheErrorOfTheFirstCheck(
         bool rsa15DeprecationFlag, string expectedMessage)
     {
         // The notice call precedes the signature check, so the notice is queued for the unsigned assertion.
-        // With the flag on, the key transport gate precedes the signature check, which decrypts.
+        // The key transport gate precedes the signature check, which decrypts, whatever the flag says.
         var decryptionCertificate = Saml2TestXml.CreateSelfSignedCertificate("CN=Test SP");
         var options = BuildOptions(wantAssertionsSigned: true, decryptionCertificate);
 
@@ -430,22 +407,7 @@ public class Saml2OptionsExtensionsTests
     }
 
     [Fact]
-    public async Task CouldHandleAsync_PostWithFormAndQueryMessages_InspectsFormMessageOnly()
-    {
-        // The Sustainsys.Saml2 handler reads the query message first. Current behavior with the flag off;
-        // PM-42283 changes this with the flag on.
-        var options = BuildOptions(wantAssertionsSigned: false);
-        var testContext = BuildPostContext(BuildResponseXml(PlaintextAssertion));
-        testContext.Context.Request.QueryString = QueryString.Create(
-            "SAMLResponse", EncodeDeflatedBase64(BuildResponseXml(BuildEncryptedAssertion(RsaPkcs1))));
-
-        Assert.True(await options.CouldHandleAsync(Scheme, testContext.Context));
-
-        testContext.Notifier.DidNotReceiveWithAnyArgs().TryQueue(default);
-    }
-
-    [Fact]
-    public async Task CouldHandleAsync_PostWithFormAndQueryMessagesAndRsa15DeprecationFlagOn_InspectsQueryMessageOnly()
+    public async Task CouldHandleAsync_PostWithFormAndQueryMessages_InspectsQueryMessageOnly()
     {
         // The redirect binding comes first in Saml2Binding.Get and accepts a query message on any method.
         var options = BuildOptions(wantAssertionsSigned: false);
@@ -459,9 +421,9 @@ public class Saml2OptionsExtensionsTests
         testContext.Notifier.Received(1).TryQueue(OrganizationId);
     }
 
-    // Current behavior with the flag off; PM-42283 changes this with the flag on.
+    // The RSA 1.5 deprecation flag does not change this.
     [Theory]
-    [InlineData(false, false)]
+    [InlineData(false, true)]
     [InlineData(true, true)]
     public async Task CouldHandleAsync_PutWithQuerySamlResponse_ReturnsWhetherARedirectBindingReadsIt(
         bool rsa15DeprecationFlag, bool expected)
@@ -476,9 +438,9 @@ public class Saml2OptionsExtensionsTests
         Assert.Equal(expected, await options.CouldHandleAsync(Scheme, testContext.Context));
     }
 
-    // Current behavior with the flag off; PM-42283 changes this with the flag on.
+    // The RSA 1.5 deprecation flag does not change this.
     [Theory]
-    [InlineData(false, true)]
+    [InlineData(false, false)]
     [InlineData(true, false)]
     public async Task CouldHandleAsync_PutWithForeignIssuerQuerySamlResponseAndSchemeQuery_ReturnsWhetherTheMessageIsInspected(
         bool rsa15DeprecationFlag, bool expected)
@@ -495,10 +457,10 @@ public class Saml2OptionsExtensionsTests
         Assert.Equal(expected, await options.CouldHandleAsync(Scheme, testContext.Context));
     }
 
-    // Current behavior with the flag off; PM-42283 changes this with the flag on.
+    // The RSA 1.5 deprecation flag does not change this.
     // The Sustainsys.Saml2 post binding compares the method with ordinal "POST".
     [Theory]
-    [InlineData(false, true)]
+    [InlineData(false, false)]
     [InlineData(true, false)]
     public async Task CouldHandleAsync_LowercasePostMethodWithFormSamlResponse_ReturnsWhetherThePostBindingReadsIt(
         bool rsa15DeprecationFlag, bool expected)
@@ -526,15 +488,8 @@ public class Saml2OptionsExtensionsTests
             ["SAMLRequest"] = EncodeBase64(BuildResponseXml(PlaintextAssertion)),
         });
 
-        if (rsa15DeprecationFlag)
-        {
-            // The gate rejects the rsa-1_5 message after the notice is queued.
-            await Assert.ThrowsAsync<Exception>(() => options.CouldHandleAsync(Scheme, testContext.Context));
-        }
-        else
-        {
-            Assert.True(await options.CouldHandleAsync(Scheme, testContext.Context));
-        }
+        // The gate rejects the rsa-1_5 message after the notice is queued.
+        await Assert.ThrowsAsync<Exception>(() => options.CouldHandleAsync(Scheme, testContext.Context));
 
         testContext.Notifier.Received(1).TryQueue(OrganizationId);
     }
@@ -560,21 +515,7 @@ public class Saml2OptionsExtensionsTests
     }
 
     [Fact]
-    public async Task CouldHandleAsync_PostWithRsa15FormAndBenignQueryMessages_InspectsFormMessageOnly()
-    {
-        // Current behavior with the flag off; PM-42283 changes this with the flag on.
-        var options = BuildOptions(wantAssertionsSigned: false);
-        var testContext = BuildPostContext(BuildResponseXml(BuildEncryptedAssertion(RsaPkcs1)));
-        testContext.Context.Request.QueryString = QueryString.Create(
-            "SAMLResponse", EncodeDeflatedBase64(BuildResponseXml(PlaintextAssertion)));
-
-        Assert.True(await options.CouldHandleAsync(Scheme, testContext.Context));
-
-        testContext.Notifier.Received(1).TryQueue(OrganizationId);
-    }
-
-    [Fact]
-    public async Task CouldHandleAsync_PostWithRsa15FormAndBenignQueryMessagesAndRsa15DeprecationFlagOn_InspectsQueryMessageOnly()
+    public async Task CouldHandleAsync_PostWithRsa15FormAndBenignQueryMessages_InspectsQueryMessageOnly()
     {
         var options = BuildOptions(wantAssertionsSigned: false);
         var testContext = BuildPostContext(BuildResponseXml(BuildEncryptedAssertion(RsaPkcs1)),
@@ -611,10 +552,10 @@ public class Saml2OptionsExtensionsTests
         Assert.False(await options.CouldHandleAsync(Scheme, context));
     }
 
-    // Current behavior with the flag off; PM-42283 changes this with the flag on.
+    // The RSA 1.5 deprecation flag does not change this.
     // The middleware already rejects the artifact binding.
     [Theory]
-    [InlineData(false, true)]
+    [InlineData(false, false)]
     [InlineData(true, false)]
     public async Task CouldHandleAsync_SchemeQueryAndArtifactMessage_ReturnsWhetherTheShortcutApplies(
         bool rsa15DeprecationFlag, bool expected)
@@ -626,11 +567,11 @@ public class Saml2OptionsExtensionsTests
         Assert.Equal(expected, await options.CouldHandleAsync(Scheme, context));
     }
 
-    // With the flag off, the scheme shortcut applies.
+    // A SAML message disables the scheme shortcut, whatever the flag says.
     [Theory]
-    [InlineData(false, 0)]
+    [InlineData(false, 1)]
     [InlineData(true, 1)]
-    public async Task CouldHandleAsync_SchemeQueryAndRsa15FormMessage_QueuesNoticeOnlyWhenTheMessageIsInspected(
+    public async Task CouldHandleAsync_SchemeQueryAndRsa15FormMessage_InspectsTheMessage(
         bool rsa15DeprecationFlag, int expectedQueueCalls)
     {
         var options = BuildOptions(wantAssertionsSigned: false);
@@ -638,22 +579,15 @@ public class Saml2OptionsExtensionsTests
             rsa15DeprecationFlag: rsa15DeprecationFlag);
         testContext.Context.Request.QueryString = QueryString.Create("scheme", Scheme);
 
-        if (rsa15DeprecationFlag)
-        {
-            // The gate rejects the rsa-1_5 message after the notice is queued.
-            await Assert.ThrowsAsync<Exception>(() => options.CouldHandleAsync(Scheme, testContext.Context));
-        }
-        else
-        {
-            Assert.True(await options.CouldHandleAsync(Scheme, testContext.Context));
-        }
+        // The gate rejects the rsa-1_5 message after the notice is queued.
+        await Assert.ThrowsAsync<Exception>(() => options.CouldHandleAsync(Scheme, testContext.Context));
 
         testContext.Notifier.Received(expectedQueueCalls).TryQueue(OrganizationId);
     }
 
-    // The legacy parser reads the first value. The Sustainsys.Saml2 request data requires a single value.
+    // The Sustainsys.Saml2 request data requires a single value.
     [Theory]
-    [InlineData(false, true)]
+    [InlineData(false, false)]
     [InlineData(true, false)]
     public async Task CouldHandleAsync_PostWithDuplicateFormSamlResponse_ReturnsWhetherTheRequestDataBuilds(
         bool rsa15DeprecationFlag, bool expected)
@@ -691,10 +625,10 @@ public class Saml2OptionsExtensionsTests
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task CouldHandleAsync_Rsa15Assertion_ReturnsTrueWithFlagOffAndThrowsWithFlagOn(
+    public async Task CouldHandleAsync_Rsa15Assertion_ThrowsWhateverTheFlag(
         bool rsa15DeprecationFlag, bool wantAssertionsSigned)
     {
-        // A signed assertion decrypts inside the signature check. With the flag on, the gate rejects the
+        // A signed assertion decrypts inside the signature check. The gate rejects the
         // key transport algorithm before that check decrypts anything.
         var signingCertificate = Saml2TestXml.CreateSelfSignedCertificate("CN=Test IdP");
         var decryptionCertificate = Saml2TestXml.CreateSelfSignedCertificate("CN=Test SP");
@@ -706,16 +640,9 @@ public class Saml2OptionsExtensionsTests
         var testContext = BuildPostContext(BuildResponseXml(encryptedAssertionXml),
             rsa15DeprecationFlag: rsa15DeprecationFlag);
 
-        if (rsa15DeprecationFlag)
-        {
-            var exception = await Assert.ThrowsAsync<Exception>(
-                () => options.CouldHandleAsync(Scheme, testContext.Context));
-            Assert.Equal(Saml2EncryptedAssertionInspector.KeyTransportAlgorithmNotAcceptedMessage, exception.Message);
-        }
-        else
-        {
-            Assert.True(await options.CouldHandleAsync(Scheme, testContext.Context));
-        }
+        var exception = await Assert.ThrowsAsync<Exception>(
+            () => options.CouldHandleAsync(Scheme, testContext.Context));
+        Assert.Equal(Saml2EncryptedAssertionInspector.KeyTransportAlgorithmNotAcceptedMessage, exception.Message);
     }
 
     [Fact]
@@ -854,6 +781,23 @@ public class Saml2OptionsExtensionsTests
         });
 
         Assert.True(await options.CouldHandleAsync(Scheme, testContext.Context));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CouldHandleAsync_DocumentTypeDefaultsOaepAlgorithmOnRsa15Key_Throws(bool rsa15DeprecationFlag)
+    {
+        // The DTD gives the parsed DOM an OAEP Algorithm that the decryptor's re-parse never sees.
+        var options = BuildOptions(wantAssertionsSigned: false);
+        var responseXml =
+            "<!DOCTYPE samlp:Response [<!ATTLIST xenc:EncryptionMethod Algorithm CDATA \"" + RsaOaepMgf1p + "\">]>" +
+            BuildResponseXml(BuildEncryptedAssertion(RsaPkcs1).Replace($" Algorithm=\"{RsaPkcs1}\"", string.Empty));
+        var testContext = BuildPostContext(responseXml, rsa15DeprecationFlag: rsa15DeprecationFlag);
+
+        var exception = await Assert.ThrowsAsync<Exception>(
+            () => options.CouldHandleAsync(Scheme, testContext.Context));
+        Assert.Equal(Saml2EncryptedAssertionInspector.KeyTransportAlgorithmNotAcceptedMessage, exception.Message);
     }
 
     private static Saml2Options BuildOptions(bool wantAssertionsSigned,

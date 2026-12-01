@@ -141,6 +141,80 @@ public class DynamicAuthenticationSchemeProviderTests
     }
 
     [Theory, BitAutoData]
+    public async Task GetSchemeAsync_Saml2Config_RegistersTheSigningCertificateForSigningOnly(
+        Guid organizationId,
+        SutProvider<DynamicAuthenticationSchemeProvider> sutProvider)
+    {
+        // The signing certificate is the token-signing certificate. Decrypting with it is a signing oracle.
+        using var spSigningCertificate = CreateSelfSignedCertificate("CN=Test SP signing certificate");
+        using var spDecryptionCertificate = CreateSelfSignedCertificate("CN=Test SP decryption certificate");
+
+        var spOptions = await GetSaml2SpOptionsAsync(sutProvider, organizationId, new SamlEnvironment
+        {
+            SpSigningCertificate = spSigningCertificate,
+            SpDecryptionCertificate = spDecryptionCertificate,
+        });
+
+        Assert.Same(spSigningCertificate, spOptions.SigningServiceCertificate);
+        Assert.Same(spDecryptionCertificate, Assert.Single(spOptions.DecryptionServiceCertificates));
+    }
+
+    [Theory, BitAutoData]
+    public async Task GetSchemeAsync_Saml2ConfigWithoutDecryptionCertificate_RegistersNoDecryptionCertificate(
+        Guid organizationId,
+        SutProvider<DynamicAuthenticationSchemeProvider> sutProvider)
+    {
+        using var spSigningCertificate = CreateSelfSignedCertificate("CN=Test SP signing certificate");
+
+        var spOptions = await GetSaml2SpOptionsAsync(sutProvider, organizationId, new SamlEnvironment
+        {
+            SpSigningCertificate = spSigningCertificate,
+        });
+
+        Assert.Same(spSigningCertificate, spOptions.SigningServiceCertificate);
+        Assert.Empty(spOptions.DecryptionServiceCertificates);
+    }
+
+    private static async Task<Sustainsys.Saml2.Configuration.SPOptions> GetSaml2SpOptionsAsync(
+        SutProvider<DynamicAuthenticationSchemeProvider> sutProvider, Guid organizationId,
+        SamlEnvironment samlEnvironment)
+    {
+        sutProvider.SetDependency<IOptions<AuthenticationOptions>>(
+            Options.Create(new AuthenticationOptions()));
+        sutProvider.SetDependency<IOptionsMonitorCache<Saml2Options>>(
+            Substitute.For<IExtendedOptionsMonitorCache<Saml2Options>>());
+        sutProvider.SetDependency<IOptionsMonitorCache<OpenIdConnectOptions>>(
+            Substitute.For<IExtendedOptionsMonitorCache<OpenIdConnectOptions>>());
+        sutProvider.SetDependency(samlEnvironment);
+        sutProvider.Create();
+
+        using var idpSigningCertificate = CreateSelfSignedCertificate("CN=Test IdP signing certificate");
+        var ssoConfig = new SsoConfig { OrganizationId = organizationId, Enabled = true };
+        ssoConfig.SetData(new SsoConfigurationData
+        {
+            ConfigType = SsoType.Saml2,
+            IdpEntityId = "https://idp.example.com",
+            IdpSingleSignOnServiceUrl = "https://idp.example.com/sso",
+            IdpX509PublicCert = CoreHelpers.Base64UrlEncode(idpSigningCertificate.RawData),
+        });
+        sutProvider.GetDependency<ISsoConfigRepository>()
+            .GetByOrganizationIdAsync(organizationId)
+            .Returns(ssoConfig);
+
+        var scheme = await sutProvider.Sut.GetSchemeAsync(organizationId.ToString());
+
+        return Assert.IsType<Saml2Options>(((DynamicAuthenticationScheme)scheme).Options).SPOptions;
+    }
+
+    private static X509Certificate2 CreateSelfSignedCertificate(string subject)
+    {
+        using var key = RSA.Create(2048);
+        var now = DateTimeOffset.UtcNow;
+        return new CertificateRequest(subject, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .CreateSelfSigned(now, now.AddDays(365));
+    }
+
+    [Theory, BitAutoData]
     public async Task GetSchemeAsync_OidcConfig_UsesTheSsrfProtectedBackchannel(
         Guid organizationId,
         SutProvider<DynamicAuthenticationSchemeProvider> sutProvider)

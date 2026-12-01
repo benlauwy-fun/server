@@ -214,12 +214,11 @@ public class Saml2CouldHandleAssertionSignatureTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task CouldHandleAsync_SignedEncryptedAssertionWithRsa15KeyTransportAndWantAssertionsSigned_ReturnsTrueWithFlagOffAndThrowsWithFlagOn(
+    public async Task CouldHandleAsync_SignedEncryptedAssertionWithRsa15KeyTransportAndWantAssertionsSigned_ThrowsWhateverTheFlag(
         bool rsa15DeprecationFlag)
     {
-        // The signature sits inside the encrypted assertion. With the flag off, a true result proves that
-        // CouldHandleAsync decrypted the rsa-1_5 key transport. With the flag on, the gate throws before
-        // the signature check decrypts anything.
+        // The signature sits inside the encrypted assertion. Whatever the flag, the gate throws before
+        // the signature check decrypts the rsa-1_5 key transport.
         var (idpCertificate, spCertificate) = BuildCertificates();
         var encryptedAssertionXml = Saml2AcsPostHarness.EncryptAssertion(
             BuildSignedAssertion(idpCertificate).OuterXml, spCertificate, EncryptedXml.XmlEncRSA15Url);
@@ -231,13 +230,13 @@ public class Saml2CouldHandleAssertionSignatureTests
             SsoConfigurationData.BuildSaml2AcsUrl(null, organizationId),
             "SAMLResponse", BuildResponseXml(encryptedAssertionXml));
 
-        await AssertReturnsTrueOrThrowsGateAsync(samlOptions, organizationId, context, rsa15DeprecationFlag);
+        await AssertThrowsGateAsync(samlOptions, organizationId, context);
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task CouldHandleAsync_UnsignedEncryptedAssertionWithRsa15KeyTransportAndWantAssertionsSignedFalse_ReturnsTrueWithFlagOffAndThrowsWithFlagOn(
+    public async Task CouldHandleAsync_UnsignedEncryptedAssertionWithRsa15KeyTransportAndWantAssertionsSignedFalse_ThrowsWhateverTheFlag(
         bool rsa15DeprecationFlag)
     {
         var (idpCertificate, spCertificate) = BuildCertificates();
@@ -251,7 +250,7 @@ public class Saml2CouldHandleAssertionSignatureTests
             SsoConfigurationData.BuildSaml2AcsUrl(null, organizationId),
             "SAMLResponse", BuildResponseXml(encryptedAssertionXml));
 
-        await AssertReturnsTrueOrThrowsGateAsync(samlOptions, organizationId, context, rsa15DeprecationFlag);
+        await AssertThrowsGateAsync(samlOptions, organizationId, context);
     }
 
     [Fact]
@@ -287,8 +286,7 @@ public class Saml2CouldHandleAssertionSignatureTests
     }
 
     // With the PM42982_WantAssertionsSigned flag off, the signature check reads only the first plaintext
-    // <Assertion> element. The RSA 1.5 deprecation flag selects the CouldHandleAsync path, and each path
-    // holds its own copy of this check.
+    // <Assertion> element, whatever the RSA 1.5 deprecation flag says.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -344,18 +342,11 @@ public class Saml2CouldHandleAssertionSignatureTests
         Assert.Equal("Cannot verify SAML assertion signature.", exception.Message);
     }
 
-    private static async Task AssertReturnsTrueOrThrowsGateAsync(
-        Saml2Options samlOptions, string organizationId, HttpContext context, bool rsa15DeprecationFlag)
+    private static async Task AssertThrowsGateAsync(
+        Saml2Options samlOptions, string organizationId, HttpContext context)
     {
-        if (rsa15DeprecationFlag)
-        {
-            var exception = await Assert.ThrowsAsync<Exception>(
-                () => samlOptions.CouldHandleAsync(organizationId, context));
-            Assert.Equal(Saml2EncryptedAssertionInspector.KeyTransportAlgorithmNotAcceptedMessage, exception.Message);
-        }
-        else
-        {
-            Assert.True(await samlOptions.CouldHandleAsync(organizationId, context));
-        }
+        var exception = await Assert.ThrowsAsync<Exception>(
+            () => samlOptions.CouldHandleAsync(organizationId, context));
+        Assert.Equal(Saml2EncryptedAssertionInspector.KeyTransportAlgorithmNotAcceptedMessage, exception.Message);
     }
 }

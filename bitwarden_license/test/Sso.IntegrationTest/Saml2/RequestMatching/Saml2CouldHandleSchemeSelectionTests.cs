@@ -9,25 +9,26 @@ using static Bit.Sso.IntegrationTest.Helpers.Saml2MessageBuilder;
 namespace Bit.Sso.IntegrationTest.Saml2.RequestMatching;
 
 /// <summary>
-/// <c>CouldHandleAsync</c> decides if this scheme handles a request. A <c>scheme</c> query selects the scheme;
-/// with the RSA 1.5 deprecation flag on, only for a request with no SAML message. Otherwise the message must be
+/// <c>CouldHandleAsync</c> decides if this scheme handles a request. A <c>scheme</c> query selects the scheme
+/// only for a request with no SAML message, whatever the RSA 1.5 deprecation flag says. Otherwise the message must be
 /// readable and come from this scheme's identity provider. A declined request returns false, not an exception,
 /// so that the middleware can try the next scheme.
 /// </summary>
 public class Saml2CouldHandleSchemeSelectionTests
 {
     [Fact]
-    public async Task CouldHandleAsync_SchemeQueryAndUnsignedEnvelopeAndWantAssertionsSigned_ReturnsTrue()
+    public async Task CouldHandleAsync_SchemeQueryAndUnsignedEnvelopeAndWantAssertionsSignedAndRsa15DeprecationFlagOff_Throws()
     {
-        // With the flag off, the scheme shortcut returns true. Current behavior; PM-42283 changes this
-        // with the flag on.
+        // A SAML message disables the scheme shortcut, so the message is inspected.
         var (idpCertificate, spCertificate) = BuildCertificates();
         var arrangement = await ArrangeAsync(
             BuildAssertionDocument().DocumentElement!.OuterXml, idpCertificate, spCertificate,
             wantAssertionsSigned: true);
         arrangement.Context.Request.QueryString = QueryString.Create("scheme", arrangement.Scheme);
 
-        Assert.True(await arrangement.SamlOptions.CouldHandleAsync(arrangement.Scheme, arrangement.Context));
+        var exception = await Assert.ThrowsAsync<Exception>(
+            () => arrangement.SamlOptions.CouldHandleAsync(arrangement.Scheme, arrangement.Context));
+        Assert.Equal("Cannot verify SAML assertion signature.", exception.Message);
     }
 
     [Fact]
@@ -44,9 +45,8 @@ public class Saml2CouldHandleSchemeSelectionTests
         Assert.Equal("Cannot verify SAML assertion signature.", exception.Message);
     }
 
-    // Current behavior with the flag off; PM-42283 changes this with the flag on.
     [Theory]
-    [InlineData(false, true)]
+    [InlineData(false, false)]
     [InlineData(true, false)]
     public async Task CouldHandleAsync_SchemeQueryAndForeignIssuer_ReturnsWhetherTheShortcutApplies(
         bool rsa15DeprecationFlag, bool expected)

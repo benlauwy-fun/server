@@ -38,7 +38,7 @@ public static class Saml2CouldHandleTestHelpers
                 IdpX509PublicCert = CoreHelpers.Base64UrlEncode(idpCertificate.RawData),
                 SpWantAssertionsSigned = wantAssertionsSigned,
             }))
-            .WithSamlSigningCertificate(spCertificate)
+            .WithSamlDecryptionCertificate(spCertificate)
             .WithPM42982WantAssertionsSignedFlag(featureFlagEnabled)
             .WithPM42283Rsa15DeprecationFlag(rsa15DeprecationFlag);
         if (rsa15EmailCooldownInDays.HasValue)
