@@ -60,6 +60,7 @@ public class AccountsController : Controller
     private readonly IUserRepository _userRepository;
     private readonly IRotateUserApiKeyCommand _rotateUserApiKeyCommand;
     private readonly ISelfServiceChangeEmailCommand _selfServiceChangeEmailCommand;
+    private readonly IOrganizationUserEmailChangeCommand _organizationUserEmailChangeCommand;
     private readonly IUserVerificationOtpCommand _userVerificationOtpCommand;
     private readonly ICurrentContext _currentContext;
     private readonly ILogger<AccountsController> _logger;
@@ -84,6 +85,7 @@ public class AccountsController : Controller
         IUserRepository userRepository,
         IRotateUserApiKeyCommand rotateUserApiKeyCommand,
         ISelfServiceChangeEmailCommand selfServiceChangeEmailCommand,
+        IOrganizationUserEmailChangeCommand organizationUserEmailChangeCommand,
         IUserVerificationOtpCommand userVerificationOtpCommand,
         ICurrentContext currentContext,
         ILogger<AccountsController> logger
@@ -108,6 +110,7 @@ public class AccountsController : Controller
         _userRepository = userRepository;
         _rotateUserApiKeyCommand = rotateUserApiKeyCommand;
         _selfServiceChangeEmailCommand = selfServiceChangeEmailCommand;
+        _organizationUserEmailChangeCommand = organizationUserEmailChangeCommand;
         _userVerificationOtpCommand = userVerificationOtpCommand;
         _currentContext = currentContext;
         _logger = logger;
@@ -673,6 +676,18 @@ public class AccountsController : Controller
 
         await Task.Delay(2000);
         throw new BadRequestException(ModelState);
+    }
+
+    [HttpPost("email/confirm-organization-change")]
+    public async Task PostConfirmOrganizationEmailChange([FromBody] ConfirmOrganizationEmailChangeRequestModel model)
+    {
+        var user = await _userService.GetUserByPrincipalAsync(User);
+        if (user == null)
+        {
+            throw new UnauthorizedAccessException();
+        }
+
+        await _organizationUserEmailChangeCommand.ConfirmAsync(user, model.Token);
     }
 
     [HttpDelete("sso/{organizationId}")]

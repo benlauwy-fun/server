@@ -288,6 +288,7 @@ public class ExternalCallbackEmailMatchedUserTests
             {
                 orgUser.Status = OrganizationUserStatusType.Confirmed;
             })
+            .WithVerifiedOrganizationDomain()
             .BuildAsync();
 
         var client = testData.Factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -327,6 +328,7 @@ public class ExternalCallbackEmailMatchedUserTests
             {
                 orgUser.Status = OrganizationUserStatusType.Accepted;
             })
+            .WithEmailVerifiedClaim()
             .BuildAsync();
 
         var client = testData.Factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -349,5 +351,75 @@ public class ExternalCallbackEmailMatchedUserTests
         var ssoUser = await ssoUserRepository.GetByUserIdOrganizationIdAsync(
             testData.Organization!.Id, testData.User!.Id);
         Assert.NotNull(ssoUser);
+    }
+
+    /*
+    * An email claim that matches a member who already has an SSO link for the organization must not move that
+    * link to a different identity provider user, even when the email is otherwise trusted.
+    */
+    [Fact]
+    public async Task ExternalCallback_WithExistingUserLinkedToAnotherIdentity_ReturnsErrorAndKeepsLink()
+    {
+        var testData = await new SsoTestDataBuilder()
+            .WithSsoConfig()
+            .WithUser()
+            .WithOrganizationUser()
+            .WithSsoUser(ssoUser => ssoUser.ExternalId = "victim-existing-external-id")
+            .WithVerifiedOrganizationDomain()
+            .WithEmailVerifiedClaim()
+            .BuildAsync();
+
+        var client = testData.Factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+
+        var response = await client.GetAsync("/Account/ExternalCallback");
+
+        var stringResponse = await response.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Contains("already linked to a different single sign-on identity", stringResponse);
+
+        var ssoUserRepository = testData.Factory.Services.GetRequiredService<ISsoUserRepository>();
+        var ssoUser = await ssoUserRepository.GetByUserIdOrganizationIdAsync(
+            testData.Organization!.Id, testData.User!.Id);
+        Assert.NotNull(ssoUser);
+        Assert.Equal("victim-existing-external-id", ssoUser.ExternalId);
+    }
+
+    /*
+    * A first link by email needs the identity provider to vouch for the email or the email to be on a domain
+    * the organization verified.
+    */
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    public async Task ExternalCallback_WithExistingUser_AndUnverifiedEmail_ReturnsErrorAndCreatesNoLink(bool? emailVerified)
+    {
+        var builder = new SsoTestDataBuilder()
+            .WithSsoConfig()
+            .WithUser()
+            .WithOrganizationUser();
+        if (emailVerified.HasValue)
+        {
+            builder = builder.WithEmailVerifiedClaim(emailVerified.Value);
+        }
+
+        var testData = await builder.BuildAsync();
+
+        var client = testData.Factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+
+        var response = await client.GetAsync("/Account/ExternalCallback");
+
+        var stringResponse = await response.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Contains("did not confirm that it verified your email address", stringResponse);
+
+        var ssoUserRepository = testData.Factory.Services.GetRequiredService<ISsoUserRepository>();
+        Assert.Null(await ssoUserRepository.GetByUserIdOrganizationIdAsync(
+            testData.Organization!.Id, testData.User!.Id));
     }
 }

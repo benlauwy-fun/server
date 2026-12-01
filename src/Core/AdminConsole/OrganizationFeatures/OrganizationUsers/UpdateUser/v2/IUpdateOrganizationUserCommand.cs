@@ -12,7 +12,8 @@ public interface IUpdateOrganizationUserCommand
     /// <item>Autoscales the organization's Secrets Manager seats when enabling Secrets Manager requires more seats.</item>
     /// <item>Updates organization user along with collection access and groups</item>
     /// <item>Creates a default collection when the user is demoted from a privileged role and organization data ownership requires it.</item>
-    /// <item>Logs an <c>OrganizationUser_Updated</c> event. Additionally logs an <c>OrganizationUser_AdminChangedEmail</c> event if the member's email was changed.</item>
+    /// <item>Logs an <c>OrganizationUser_Updated</c> event.</item>
+    /// <item>For a new email, mails a confirmation link to the new address; the account email changes only when the member confirms it.</item>
     /// </list>
     /// </summary>
     /// <param name="request">The user's current state, the requested changes, and the acting user.</param>

@@ -477,10 +477,11 @@ public class OrganizationUserControllerPutTests : IClassFixture<ApiApplicationFa
     }
 
     [Fact]
-    public async Task Put_WhenChangingEmailForClaimedMember_ReturnsNoContentAndPersistsEmail()
+    public async Task Put_WhenChangingEmailForClaimedMember_ReturnsNoContentAndLeavesEmailPendingConfirmation()
     {
         await _loginHelper.LoginAsync(_ownerEmail);
         var (member, domain) = await CreateClaimedMemberWithoutMasterPasswordAsync();
+        var originalEmail = (await _factory.GetService<IUserRepository>().GetByIdAsync(member.UserId!.Value))!.Email;
 
         var newEmail = $"new-{Guid.NewGuid()}@{domain}";
         var response = await _client.PutAsJsonAsync(
@@ -490,15 +491,15 @@ public class OrganizationUserControllerPutTests : IClassFixture<ApiApplicationFa
 
         var updatedUser = await _factory.GetService<IUserRepository>().GetByIdAsync(member.UserId!.Value);
         Assert.NotNull(updatedUser);
-        Assert.Equal(newEmail, updatedUser.Email, ignoreCase: true);
-        Assert.True(updatedUser.EmailVerified);
+        Assert.Equal(originalEmail, updatedUser.Email);
     }
 
     [Fact]
-    public async Task Put_WhenChangingEmailAndNameForClaimedMember_PersistsBoth()
+    public async Task Put_WhenChangingEmailAndNameForClaimedMember_PersistsNameAndLeavesEmailPendingConfirmation()
     {
         await _loginHelper.LoginAsync(_ownerEmail);
         var (member, domain) = await CreateClaimedMemberWithoutMasterPasswordAsync();
+        var originalEmail = (await _factory.GetService<IUserRepository>().GetByIdAsync(member.UserId!.Value))!.Email;
 
         var newEmail = $"new-{Guid.NewGuid()}@{domain}";
         var response = await _client.PutAsJsonAsync(
@@ -508,7 +509,7 @@ public class OrganizationUserControllerPutTests : IClassFixture<ApiApplicationFa
 
         var updatedUser = await _factory.GetService<IUserRepository>().GetByIdAsync(member.UserId!.Value);
         Assert.NotNull(updatedUser);
-        Assert.Equal(newEmail, updatedUser.Email, ignoreCase: true);
+        Assert.Equal(originalEmail, updatedUser.Email);
         Assert.Equal("Updated Name", updatedUser.Name);
     }
 

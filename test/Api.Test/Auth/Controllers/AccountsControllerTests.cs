@@ -57,6 +57,7 @@ public class AccountsControllerTests : IDisposable
     private readonly IUserRepository _userRepository;
     private readonly IRotateUserApiKeyCommand _rotateUserApiKeyCommand;
     private readonly ISelfServiceChangeEmailCommand _selfServiceChangeEmailCommand;
+    private readonly IOrganizationUserEmailChangeCommand _organizationUserEmailChangeCommand;
     private readonly IUserVerificationOtpCommand _userVerificationOtpCommand;
     private readonly ICurrentContext _currentContext;
 
@@ -83,6 +84,7 @@ public class AccountsControllerTests : IDisposable
         _userRepository = Substitute.For<IUserRepository>();
         _rotateUserApiKeyCommand = Substitute.For<IRotateUserApiKeyCommand>();
         _selfServiceChangeEmailCommand = Substitute.For<ISelfServiceChangeEmailCommand>();
+        _organizationUserEmailChangeCommand = Substitute.For<IOrganizationUserEmailChangeCommand>();
         _userVerificationOtpCommand = Substitute.For<IUserVerificationOtpCommand>();
         _currentContext = Substitute.For<ICurrentContext>();
         _currentContext.DeviceIdentifier = _deviceIdentifier;
@@ -107,6 +109,7 @@ public class AccountsControllerTests : IDisposable
             _userRepository,
             _rotateUserApiKeyCommand,
             _selfServiceChangeEmailCommand,
+            _organizationUserEmailChangeCommand,
             _userVerificationOtpCommand,
             _currentContext,
             Substitute.For<ILogger<AccountsController>>()
@@ -327,6 +330,28 @@ public class AccountsControllerTests : IDisposable
         // Legacy path must NOT run when the flag is on.
         await _userService.DidNotReceiveWithAnyArgs().ChangeEmailAsync(
             default!, default!, default!, default!, default!, default!);
+    }
+
+    [Fact]
+    public async Task PostConfirmOrganizationEmailChange_DelegatesToCommandForSignedInUser()
+    {
+        var user = GenerateExampleUser();
+        ConfigureUserServiceToReturnValidPrincipalFor(user);
+
+        await _sut.PostConfirmOrganizationEmailChange(new ConfirmOrganizationEmailChangeRequestModel { Token = "token" });
+
+        await _organizationUserEmailChangeCommand.Received(1).ConfirmAsync(user, "token");
+    }
+
+    [Fact]
+    public async Task PostConfirmOrganizationEmailChange_WhenNoUser_ThrowsUnauthorized()
+    {
+        _userService.GetUserByPrincipalAsync(Arg.Any<ClaimsPrincipal>()).Returns((User)null!);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            _sut.PostConfirmOrganizationEmailChange(new ConfirmOrganizationEmailChangeRequestModel { Token = "token" }));
+
+        await _organizationUserEmailChangeCommand.DidNotReceiveWithAnyArgs().ConfirmAsync(default!, default!);
     }
 
     [Fact]

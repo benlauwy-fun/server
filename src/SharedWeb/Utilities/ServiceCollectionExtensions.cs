@@ -228,6 +228,12 @@ public static class ServiceCollectionExtensions
                 SsoEmail2faSessionTokenable.DataProtectorPurpose,
                 serviceProvider.GetDataProtectionProvider(),
                 serviceProvider.GetRequiredService<ILogger<DataProtectorTokenFactory<SsoEmail2faSessionTokenable>>>()));
+        services.AddSingleton<IDataProtectorTokenFactory<OrganizationUserEmailChangeTokenable>>(serviceProvider =>
+            new DataProtectorTokenFactory<OrganizationUserEmailChangeTokenable>(
+                OrganizationUserEmailChangeTokenable.ClearTextPrefix,
+                OrganizationUserEmailChangeTokenable.DataProtectorPurpose,
+                serviceProvider.GetDataProtectionProvider(),
+                serviceProvider.GetRequiredService<ILogger<DataProtectorTokenFactory<OrganizationUserEmailChangeTokenable>>>()));
 
         services.AddSingleton<IOrgUserInviteTokenableFactory, OrgUserInviteTokenableFactory>();
         services.AddSingleton<IDataProtectorTokenFactory<OrgUserInviteTokenable>>(serviceProvider =>

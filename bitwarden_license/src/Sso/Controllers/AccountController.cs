@@ -692,6 +692,11 @@ public class AccountController : Controller
             // authenticated with the org's SSO provider before now (otherwise we wouldn't be auto-provisioning them).
             // We've verified that the user is Accepted or Confirmed, so we can create an SsoUser link and proceed
             // with authentication.
+            if (string.IsNullOrWhiteSpace(userIdentifier))
+            {
+                await EnsureEmailMatchedUserCanBeLinkedAsync(guaranteedExistingUser, organization, claims, email);
+            }
+
             await CreateSsoUserRecordAsync(providerUserId, guaranteedExistingUser.Id, organization.Id, guaranteedOrgUser);
 
             return (guaranteedExistingUser, organization, guaranteedOrgUser);
@@ -1130,6 +1135,47 @@ public class AccountController : Controller
         return null;
     }
 #nullable restore
+
+    /// <summary>
+    /// An email claim alone does not prove that the external identity owns the matched Bitwarden account. Refuses to
+    /// replace an existing SSO link for the organization, and refuses a first link unless the identity provider
+    /// marked the email as verified or the email is on a domain the organization has verified. Members can still
+    /// link through the signed-in manual linking flow.
+    /// </summary>
+    private async Task EnsureEmailMatchedUserCanBeLinkedAsync(User user, Organization organization,
+        IEnumerable<Claim> claims, string? email)
+    {
+        var existingSsoUser = await _ssoUserRepository.GetByUserIdOrganizationIdAsync(organization.Id, user.Id);
+        if (existingSsoUser != null)
+        {
+            throw new Exception(_i18nService.T("SsoUserAlreadyLinkedToAnotherIdentity"));
+        }
+
+        if (IsEmailVerifiedClaimTrue(claims) || await IsEmailOnVerifiedOrganizationDomainAsync(organization.Id, email))
+        {
+            return;
+        }
+
+        throw new Exception(_i18nService.T("SsoEmailNotVerified"));
+    }
+
+    private static bool IsEmailVerifiedClaimTrue(IEnumerable<Claim> claims) =>
+        claims.Any(c => c.Type == JwtClaimTypes.EmailVerified
+                        && bool.TryParse(c.Value, out var verified)
+                        && verified);
+
+    private async Task<bool> IsEmailOnVerifiedOrganizationDomainAsync(Guid organizationId, string? email)
+    {
+        var emailDomain = string.IsNullOrWhiteSpace(email) ? null : CoreHelpers.GetEmailDomain(email);
+        if (string.IsNullOrWhiteSpace(emailDomain))
+        {
+            return false;
+        }
+
+        var organizationDomain =
+            await _organizationDomainRepository.GetDomainByOrgIdAndDomainNameAsync(organizationId, emailDomain);
+        return organizationDomain?.VerifiedDate.HasValue ?? false;
+    }
 
     private async Task CreateSsoUserRecordAsync(string providerUserId, Guid userId, Guid orgId,
         OrganizationUser orgUser)
