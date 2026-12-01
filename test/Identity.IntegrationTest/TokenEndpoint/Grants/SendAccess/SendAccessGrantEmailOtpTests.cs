@@ -51,6 +51,7 @@ public class SendAccessGrantEmailOtpTests(IdentityApplicationFactory _factory) :
         var sendId = Guid.NewGuid();
         var email = "test@example.com";
         var generatedToken = "123456";
+        var mailService = Substitute.For<IMailService>();
 
         var client = _factory.WithWebHostBuilder(builder =>
         {
@@ -67,8 +68,6 @@ public class SendAccessGrantEmailOtpTests(IdentityApplicationFactory _factory) :
                     .Returns(generatedToken);
                 services.AddSingleton(otpProvider);
 
-                // Mock mail service
-                var mailService = Substitute.For<IMailService>();
                 services.AddSingleton(mailService);
             });
         }).CreateClient();
@@ -83,6 +82,7 @@ public class SendAccessGrantEmailOtpTests(IdentityApplicationFactory _factory) :
         var content = await response.Content.ReadAsStringAsync();
         Assert.Contains(OidcConstants.TokenErrors.InvalidRequest, content);
         Assert.Contains("email and otp are required", content);
+        await mailService.Received(1).SendSendEmailOtpEmailAsync(email, generatedToken, Arg.Any<string>());
     }
 
     [Fact]
