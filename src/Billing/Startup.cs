@@ -39,6 +39,12 @@ public class Startup
         var globalSettings = services.AddGlobalSettingsServices(Configuration, Environment);
         services.Configure<BillingSettings>(Configuration.GetSection("BillingSettings"));
         var billingSettings = Configuration.GetSection("BillingSettings").Get<BillingSettings>();
+        var payPalWebhookKey = billingSettings?.PayPal?.WebhookKey;
+        if (string.IsNullOrWhiteSpace(payPalWebhookKey) || payPalWebhookKey == "SECRET")
+        {
+            throw new InvalidOperationException(
+                "BillingSettings:PayPal:WebhookKey must be set to a non-placeholder value.");
+        }
 
         // Stripe Billing
         StripeConfiguration.ApiKey = globalSettings.Stripe.ApiKey;
@@ -52,7 +58,8 @@ public class Startup
         services.AddTestPlayIdTracking(globalSettings);
 
         // PayPal IPN Client
-        services.AddHttpClient<IPayPalIPNClient, PayPalIPNClient>();
+        // PayPal expects an IPN response within 30 seconds; time out verification before that.
+        services.AddHttpClient<IPayPalIPNClient, PayPalIPNClient>(client => client.Timeout = TimeSpan.FromSeconds(20));
 
         // Context
         services.AddScoped<ICurrentContext, CurrentContext>();

@@ -16,8 +16,8 @@ public class PayPalIPNClient : IPayPalIPNClient
     {
         _httpClient = httpClient;
         _ipnEndpoint = new Uri(billingSettings.Value.PayPal.Production
-            ? "https://www.paypal.com/cgi-bin/webscr"
-            : "https://www.sandbox.paypal.com/cgi-bin/webscr");
+            ? "https://ipnpb.paypal.com/cgi-bin/webscr"
+            : "https://ipnpb.sandbox.paypal.com/cgi-bin/webscr");
         _logger = logger;
     }
 
@@ -31,6 +31,7 @@ public class PayPalIPNClient : IPayPalIPNClient
         }
 
         var requestMessage = new HttpRequestMessage { Method = HttpMethod.Post, RequestUri = _ipnEndpoint };
+        requestMessage.Headers.UserAgent.ParseAdd("Bitwarden-Billing-IPN-Listener");
 
         var requestContent = string.Concat("cmd=_notify-validate&", formData);
 

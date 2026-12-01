@@ -3,6 +3,7 @@
 
 using System.Text;
 using Bit.Billing.Models;
+using Bit.Billing.Services;
 using Bit.Core.AdminConsole.Repositories;
 using Bit.Core.Billing.Services;
 using Bit.Core.Entities;
@@ -28,6 +29,7 @@ public class PayPalController : Controller
     private readonly IUserRepository _userRepository;
     private readonly IProviderRepository _providerRepository;
     private readonly IPremiumUserBillingService _premiumUserBillingService;
+    private readonly IPayPalIPNClient _payPalIPNClient;
 
     public PayPalController(
         IOptions<BillingSettings> billingSettings,
@@ -38,7 +40,8 @@ public class PayPalController : Controller
         ITransactionRepository transactionRepository,
         IUserRepository userRepository,
         IProviderRepository providerRepository,
-        IPremiumUserBillingService premiumUserBillingService)
+        IPremiumUserBillingService premiumUserBillingService,
+        IPayPalIPNClient payPalIPNClient)
     {
         _billingSettings = billingSettings?.Value;
         _logger = logger;
@@ -49,6 +52,7 @@ public class PayPalController : Controller
         _userRepository = userRepository;
         _providerRepository = providerRepository;
         _premiumUserBillingService = premiumUserBillingService;
+        _payPalIPNClient = payPalIPNClient;
     }
 
     [HttpPost("ipn")]
@@ -95,6 +99,12 @@ public class PayPalController : Controller
         if (!entityId.HasValue)
         {
             _logger.LogError("PayPal IPN ({Id}): 'custom' did not contain a User ID or Organization ID or provider ID", transactionModel.TransactionId);
+            return BadRequest();
+        }
+
+        if (!await _payPalIPNClient.VerifyIPN(transactionModel.TransactionId, requestContent))
+        {
+            _logger.LogError("PayPal IPN ({Id}): Verification with PayPal failed", transactionModel.TransactionId);
             return BadRequest();
         }
 
