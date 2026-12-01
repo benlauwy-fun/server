@@ -183,6 +183,21 @@ public class CanEditRotationCiphersQueryTests
             .GetByOrganization(organizationId);
     }
 
+    [Theory, BitAutoData]
+    public async Task CanEditAllAsync_OwnerWithAPermanentlyDeletedCipher_ReturnsTrue(
+        Guid organizationId, Guid userId, Guid deletedId, SutProvider<CanEditRotationCiphersQuery> sutProvider)
+    {
+        SetMembership(sutProvider, organizationId, userId,
+            new CurrentContextOrganization { Id = organizationId, Type = OrganizationUserType.Owner });
+        SetAbility(sutProvider, organizationId, enabled: true, allowAdminAccessToAllCollectionItems: true);
+        sutProvider.GetDependency<ICipherRepository>().GetByIdAsync(deletedId).Returns((Cipher?)null);
+
+        Assert.True(await sutProvider.Sut.CanEditAllAsync(organizationId, [deletedId]));
+
+        await sutProvider.GetDependency<ICipherLeaseGate>().DidNotReceiveWithAnyArgs()
+            .EnsureCanMutateAsAdminAsync(default, default!);
+    }
+
     private static void SetMembership(
         SutProvider<CanEditRotationCiphersQuery> sutProvider, Guid organizationId, Guid userId,
         CurrentContextOrganization organization)
