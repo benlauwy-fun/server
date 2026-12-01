@@ -553,7 +553,7 @@ public class SecretVersionsControllerTests
         sutProvider.GetDependency<IUserService>().GetProperUserId(default).ReturnsForAnyArgs(userId);
         sutProvider.GetDependency<ICurrentContext>().OrganizationAdmin(secret.OrganizationId).Returns(false);
         sutProvider.GetDependency<ISecretRepository>()
-            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<AccessClientType>())
+            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), secret.OrganizationId, Arg.Any<Guid>(), Arg.Any<AccessClientType>())
             .Returns(new Dictionary<Guid, (bool Read, bool Write)> { { secret.Id, (true, false) } });
 
         await Assert.ThrowsAsync<NotFoundException>(() =>
@@ -585,7 +585,7 @@ public class SecretVersionsControllerTests
         sutProvider.GetDependency<IUserService>().GetProperUserId(default).ReturnsForAnyArgs(userId);
         sutProvider.GetDependency<ICurrentContext>().OrganizationAdmin(secret.OrganizationId).Returns(false);
         sutProvider.GetDependency<ISecretRepository>()
-            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<AccessClientType>())
+            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), secret.OrganizationId, Arg.Any<Guid>(), Arg.Any<AccessClientType>())
             .Returns(new Dictionary<Guid, (bool Read, bool Write)> { { secret.Id, (true, true) } });
 
         await sutProvider.Sut.BulkDeleteAsync(ids);
@@ -702,7 +702,7 @@ public class SecretVersionsControllerTests
         sutProvider.GetDependency<IUserService>().GetProperUserId(default).ReturnsForAnyArgs(serviceAccountId);
         sutProvider.GetDependency<ICurrentContext>().OrganizationAdmin(secret.OrganizationId).Returns(false);
         sutProvider.GetDependency<ISecretRepository>()
-            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), Arg.Any<Guid>(), serviceAccountId, AccessClientType.ServiceAccount)
+            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), secret.OrganizationId, serviceAccountId, AccessClientType.ServiceAccount)
             .Returns(new Dictionary<Guid, (bool Read, bool Write)> { { secret.Id, (true, false) } });
 
         await Assert.ThrowsAsync<NotFoundException>(() =>
@@ -766,7 +766,7 @@ public class SecretVersionsControllerTests
         sutProvider.GetDependency<IUserService>().GetProperUserId(default).ReturnsForAnyArgs(serviceAccountId);
         sutProvider.GetDependency<ICurrentContext>().OrganizationAdmin(organizationId).Returns(false);
         sutProvider.GetDependency<ISecretRepository>()
-            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), Arg.Any<Guid>(), serviceAccountId, AccessClientType.ServiceAccount)
+            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), organizationId, serviceAccountId, AccessClientType.ServiceAccount)
             .Returns(new Dictionary<Guid, (bool Read, bool Write)>
             {
                 { accessibleSecretId, (true, false) },
@@ -807,7 +807,7 @@ public class SecretVersionsControllerTests
         sutProvider.GetDependency<ICurrentContext>().OrganizationAdmin(organizationId).Returns(false);
         // Only one of the two derived secrets produces a row, even though it grants read.
         sutProvider.GetDependency<ISecretRepository>()
-            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), Arg.Any<Guid>(), serviceAccountId, AccessClientType.ServiceAccount)
+            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), organizationId, serviceAccountId, AccessClientType.ServiceAccount)
             .Returns(new Dictionary<Guid, (bool Read, bool Write)>
             {
                 { accessibleSecretId, (true, false) },
@@ -847,7 +847,7 @@ public class SecretVersionsControllerTests
         sutProvider.GetDependency<ICurrentContext>().OrganizationAdmin(organizationId).Returns(false);
         // Only one of the two derived secrets produces a row, even though it grants write.
         sutProvider.GetDependency<ISecretRepository>()
-            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), Arg.Any<Guid>(), serviceAccountId, AccessClientType.ServiceAccount)
+            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), organizationId, serviceAccountId, AccessClientType.ServiceAccount)
             .Returns(new Dictionary<Guid, (bool Read, bool Write)>
             {
                 { accessibleSecretId, (true, true) },
@@ -941,7 +941,7 @@ public class SecretVersionsControllerTests
         sutProvider.GetDependency<IUserService>().GetProperUserId(default).ReturnsForAnyArgs(userId);
         sutProvider.GetDependency<ICurrentContext>().OrganizationAdmin(organizationId).Returns(false);
         sutProvider.GetDependency<ISecretRepository>()
-            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), Arg.Any<Guid>(), userId, AccessClientType.User)
+            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), organizationId, userId, AccessClientType.User)
             .Returns(new Dictionary<Guid, (bool Read, bool Write)>
             {
                 { firstSecretId, (true, false) },
@@ -987,7 +987,7 @@ public class SecretVersionsControllerTests
         sutProvider.GetDependency<IUserService>().GetProperUserId(default).ReturnsForAnyArgs(serviceAccountId);
         sutProvider.GetDependency<ICurrentContext>().OrganizationAdmin(organizationId).Returns(false);
         sutProvider.GetDependency<ISecretRepository>()
-            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), Arg.Any<Guid>(), serviceAccountId, AccessClientType.ServiceAccount)
+            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), organizationId, serviceAccountId, AccessClientType.ServiceAccount)
             .Returns(new Dictionary<Guid, (bool Read, bool Write)>
             {
                 { accessibleSecretId, (true, false) },

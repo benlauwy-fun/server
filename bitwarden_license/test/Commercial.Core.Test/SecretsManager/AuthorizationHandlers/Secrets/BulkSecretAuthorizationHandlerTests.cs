@@ -94,7 +94,7 @@ public class BulkSecretAuthorizationHandlerTests
         var secretIds =
             SetupSecretAccessRequest(sutProvider, resources, accessClientType, resources.First().OrganizationId);
         sutProvider.GetDependency<ISecretRepository>()
-            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<AccessClientType>())
+            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), resources.First().OrganizationId, Arg.Any<Guid>(), Arg.Any<AccessClientType>())
             .Returns(secretIds.ToDictionary(id => id, _ => (false, false)));
 
         var authzContext = new AuthorizationHandlerContext(new List<IAuthorizationRequirement> { requirement },
@@ -122,7 +122,7 @@ public class BulkSecretAuthorizationHandlerTests
         var accessResult = secretIds.ToDictionary(secretId => secretId, _ => (false, false));
         accessResult[secretIds.First()] = (true, true);
         sutProvider.GetDependency<ISecretRepository>()
-            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<AccessClientType>())
+            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), resources.First().OrganizationId, Arg.Any<Guid>(), Arg.Any<AccessClientType>())
             .Returns(accessResult);
 
         var authzContext = new AuthorizationHandlerContext(new List<IAuthorizationRequirement> { requirement },
@@ -150,7 +150,7 @@ public class BulkSecretAuthorizationHandlerTests
         var accessResult = secretIds.ToDictionary(secretId => secretId, _ => (false, false));
         accessResult.Remove(secretIds.First());
         sutProvider.GetDependency<ISecretRepository>()
-            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<AccessClientType>())
+            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), resources.First().OrganizationId, Arg.Any<Guid>(), Arg.Any<AccessClientType>())
             .Returns(accessResult);
 
         var authzContext = new AuthorizationHandlerContext(new List<IAuthorizationRequirement> { requirement },
@@ -177,7 +177,7 @@ public class BulkSecretAuthorizationHandlerTests
 
         var accessResult = secretIds.ToDictionary(secretId => secretId, _ => (true, true));
         sutProvider.GetDependency<ISecretRepository>()
-            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<AccessClientType>())
+            .AccessToSecretsAsync(Arg.Any<IEnumerable<Guid>>(), resources.First().OrganizationId, Arg.Any<Guid>(), Arg.Any<AccessClientType>())
             .Returns(accessResult);
 
         var authzContext = new AuthorizationHandlerContext(new List<IAuthorizationRequirement> { requirement },
