@@ -421,7 +421,9 @@ public class TwoFactorController : Controller
             // Check if 2FA email is from a device approval ("Log in with device") scenario.
             if (!string.IsNullOrEmpty(requestModel.AuthRequestAccessCode))
             {
-                var authRequest = await _authRequestRepository.GetByIdAsync(new Guid(requestModel.AuthRequestId));
+                var authRequest = Guid.TryParse(requestModel.AuthRequestId, out var authRequestId)
+                    ? await _authRequestRepository.GetByIdAsync(authRequestId)
+                    : null;
                 if (authRequest != null &&
                     authRequest.IsValidForAuthentication(user.Id, requestModel.AuthRequestAccessCode))
                 {
@@ -436,9 +438,6 @@ public class TwoFactorController : Controller
                     await _twoFactorEmailService.SendTwoFactorLoginEmailAsync(user, deviceIdentifier);
                     return;
                 }
-
-                await ThrowDelayedBadRequestExceptionAsync(
-                    "Cannot send two-factor email: a valid, non-expired SSO Email 2FA Session token is required to send 2FA emails.");
             }
             else if (await _userService.VerifySecretAsync(user, requestModel.Secret))
             {
@@ -447,6 +446,7 @@ public class TwoFactorController : Controller
             }
         }
 
+        // Every failure, for a known or an unknown email, gets this same delayed response so it reveals no account.
         await ThrowDelayedBadRequestExceptionAsync("Cannot send two-factor email.");
     }
 
