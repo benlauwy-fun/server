@@ -3676,13 +3676,19 @@ public class CipherServiceTests
     }
 
     [Theory]
-    [BitAutoData(true)]
-    [BitAutoData(false)]
-    public async Task SaveDetailsAsync_HidePasswordsMember_ChangingKeyPresence_Throws(
-        bool storedHasKey, SutProvider<CipherService> sutProvider)
+    [BitAutoData("add")]
+    [BitAutoData("remove")]
+    [BitAutoData("replace")]
+    public async Task SaveDetailsAsync_HidePasswordsMember_ChangingKey_Throws(
+        string keyChange, SutProvider<CipherService> sutProvider)
     {
-        var (cipher, savingUserId) = SetupOrganizationLoginUpdate(sutProvider, false,
-            storedKey: storedHasKey ? "2.stored-key" : null, newKey: storedHasKey ? null : "2.new-key");
+        var (storedKey, newKey) = keyChange switch
+        {
+            "add" => ((string?)null, (string?)"2.new-key"),
+            "remove" => ("2.stored-key", null),
+            _ => ("2.stored-key", "2.new-key"),
+        };
+        var (cipher, savingUserId) = SetupOrganizationLoginUpdate(sutProvider, false, storedKey, newKey);
 
         await Assert.ThrowsAsync<BadRequestException>(() => sutProvider.Sut.SaveDetailsAsync(cipher, savingUserId, null));
 
@@ -3703,6 +3709,32 @@ public class CipherServiceTests
         await Assert.ThrowsAsync<BadRequestException>(() => sutProvider.Sut.SaveDetailsAsync(cipher, savingUserId, null));
 
         await sutProvider.GetDependency<ICipherRepository>().DidNotReceiveWithAnyArgs().ReplaceAsync(default(CipherDetails)!);
+    }
+
+    [Theory, BitAutoData]
+    public async Task SaveDetailsAsync_HidePasswordsMember_UnchangedKey_PreservesStoredSecrets(
+        SutProvider<CipherService> sutProvider)
+    {
+        var (cipher, savingUserId) = SetupOrganizationLoginUpdate(sutProvider, false, "2.stored-key", "2.stored-key");
+
+        await sutProvider.Sut.SaveDetailsAsync(cipher, savingUserId, null);
+
+        await sutProvider.GetDependency<ICipherRepository>().Received(1).ReplaceAsync(cipher);
+        Assert.Equal("2.stored-password", JsonSerializer.Deserialize<CipherLoginData>(cipher.Data)!.Password);
+    }
+
+    [Theory, BitAutoData]
+    public async Task SaveDetailsAsync_HidePasswordsMember_KeepsUntypedField(SutProvider<CipherService> sutProvider)
+    {
+        var (cipher, savingUserId) = SetupOrganizationLoginUpdate(sutProvider, false,
+            newData: "{\"Name\":\"2.new-name\",\"Fields\":[{\"Name\":\"2.untyped\",\"Value\":\"2.untyped-value\"}]}");
+
+        await sutProvider.Sut.SaveDetailsAsync(cipher, savingUserId, null);
+
+        var saved = JsonSerializer.Deserialize<CipherLoginData>(cipher.Data)!;
+        Assert.Collection(saved.Fields,
+            f => Assert.Equal("2.untyped-value", f.Value),
+            f => Assert.Equal("2.stored-hidden", f.Value));
     }
 
     [Theory, BitAutoData]

@@ -1026,9 +1026,10 @@ public class CipherService : ICipherService
             return;
         }
 
-        if ((existingCipher.Key == null) != (cipher.Key == null))
+        // The preserved secrets are encrypted with the stored item key, so it must not change.
+        if (existingCipher.Key != cipher.Key)
         {
-            throw new BadRequestException("You do not have permission to add or remove cipher key encryption.");
+            throw new BadRequestException("You do not have permission to change this item's encryption key.");
         }
 
         if (existingCipher.Type != cipher.Type)
@@ -1108,9 +1109,18 @@ public class CipherService : ICipherService
 
     private static FieldType? GetFieldType(JsonNode field)
     {
-        if (field is not JsonObject obj ||
-            !obj.TryGetPropertyValue(nameof(CipherFieldData.Type), out var typeNode) ||
-            typeNode is not JsonValue typeValue)
+        if (field is not JsonObject obj)
+        {
+            return null;
+        }
+
+        // An omitted type deserializes as the enum default (text).
+        if (!obj.TryGetPropertyValue(nameof(CipherFieldData.Type), out var typeNode) || typeNode == null)
+        {
+            return FieldType.Text;
+        }
+
+        if (typeNode is not JsonValue typeValue)
         {
             return null;
         }
