@@ -99,13 +99,13 @@ jobs:
           persist-credentials: true
 
       # Dedicated identity: it should only be able to read
-      # ANTHROPIC-CODE-REVIEW-API-KEY, not the build identity's registry or keys.
+      # ANTHROPIC-CODE-REVIEW-API-KEY, so it may see no subscription.
       - name: Log in to Azure
         uses: bitwarden/gh-actions/azure-login@efda41013b58fed87cdda0edc8cb085dbc119405 # main
         with:
-          subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           tenant_id: ${{ secrets.AZURE_TENANT_ID }}
           client_id: ${{ secrets.AZURE_CODE_REVIEW_CLIENT_ID }}
+          allow_no_subscriptions: true
 
       - name: Get Azure Key Vault secrets
         id: get-kv-secrets
