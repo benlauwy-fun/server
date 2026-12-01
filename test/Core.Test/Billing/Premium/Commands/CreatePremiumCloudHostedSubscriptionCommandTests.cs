@@ -21,6 +21,7 @@ using Bit.Test.Common.AutoFixture.Attributes;
 using Braintree;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using Stripe;
 using Xunit;
 using Address = Stripe.Address;
@@ -1105,6 +1106,44 @@ public class CreatePremiumCloudHostedSubscriptionCommandTests
         Assert.Equal("A payment for your premium subscription is still pending.", result.AsT1.Response);
         await _stripeAdapter.DidNotReceive().CreateSubscriptionAsync(Arg.Any<SubscriptionCreateOptions>());
         await _userService.DidNotReceive().SaveUserAsync(Arg.Any<User>());
+    }
+
+    [Theory, BitAutoData]
+    public async Task Run_PayPalSubscriptionFetchFailsAfterPayment_SavesUserWithoutPremium(
+        User user,
+        TokenizedPaymentMethod paymentMethod,
+        BillingAddress billingAddress)
+    {
+        // Arrange
+        user.Premium = false;
+        user.GatewayCustomerId = null;
+        user.GatewaySubscriptionId = null;
+        user.PremiumExpirationDate = null;
+        paymentMethod.Type = TokenizablePaymentMethodType.PayPal;
+        paymentMethod.Token = "paypal_token_123";
+
+        var mockCustomer = CreateMockCustomer();
+        mockCustomer.Metadata[Core.Billing.Utilities.BraintreeCustomerIdKey] = "bt_customer_123";
+
+        var mockSubscription = CreateMockActiveSubscription();
+        mockSubscription.Status = "incomplete";
+        mockSubscription.LatestInvoiceId = "in_123";
+
+        _stripeAdapter.CreateCustomerAsync(Arg.Any<CustomerCreateOptions>()).Returns(mockCustomer);
+        _stripeAdapter.CreateSubscriptionAsync(Arg.Any<SubscriptionCreateOptions>()).Returns(mockSubscription);
+        _stripeAdapter.UpdateInvoiceAsync(Arg.Any<string>(), Arg.Any<InvoiceUpdateOptions>()).Returns(Substitute.For<Invoice>());
+        _stripeAdapter.GetSubscriptionAsync("sub_123").ThrowsAsync(new StripeException("Network error"));
+        _subscriberService.CreateBraintreeCustomer(Arg.Any<User>(), Arg.Any<string>()).Returns("bt_customer_123");
+
+        // Act
+        var result = await _command.Run(user, CreateSubscriptionPurchase(paymentMethod, billingAddress));
+
+        // Assert
+        Assert.True(result.IsT0);
+        Assert.False(user.Premium);
+        Assert.Equal(GatewayType.Stripe, user.Gateway);
+        Assert.Equal("sub_123", user.GatewaySubscriptionId);
+        await _userService.Received(1).SaveUserAsync(user);
     }
 
     [Theory, BitAutoData]

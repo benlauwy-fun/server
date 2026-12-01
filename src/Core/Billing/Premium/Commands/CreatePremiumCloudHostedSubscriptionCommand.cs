@@ -374,7 +374,17 @@ public class CreatePremiumCloudHostedSubscriptionCommand(
 
         await braintreeService.PayInvoice(new UserId(userId), invoice);
 
-        return await stripeAdapter.GetSubscriptionAsync(subscription.Id);
+        try
+        {
+            return await stripeAdapter.GetSubscriptionAsync(subscription.Id);
+        }
+        catch (Exception ex)
+        {
+            // Keep the incomplete subscription so the user is still linked to it; the webhook enables premium once it is active.
+            _logger.LogError(ex, "Unable to fetch subscription {SubscriptionId} for user {UserId} after paying its invoice with Braintree",
+                subscription.Id, userId);
+            return subscription;
+        }
     }
 
     private async Task<string?> GetExistingSubscriptionStatusAsync(User user)
