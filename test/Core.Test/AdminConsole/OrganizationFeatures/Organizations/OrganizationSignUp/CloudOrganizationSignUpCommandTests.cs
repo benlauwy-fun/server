@@ -297,6 +297,43 @@ public class CloudOrganizationSignUpCommandTests
     }
 
     [Theory]
+    [BitAutoData]
+    public async Task SignUpAsync_SecretsManagerTrial_FreePlan_Succeeds(
+        OrganizationSignup signup, SutProvider<CloudOrganizationSignUpCommand> sutProvider)
+    {
+        signup.Plan = PlanType.Free;
+        signup.UseSecretsManager = true;
+        signup.IsFromSecretsManagerTrial = true;
+        signup.AdditionalSeats = 0;
+        signup.AdditionalSmSeats = null;
+        signup.AdditionalServiceAccounts = null;
+        signup.AdditionalStorageGb = 0;
+        signup.PremiumAccessAddon = false;
+        signup.IsFromProvider = false;
+        signup.UsePrivilegedControls = false;
+        signup.TrialLength = null;
+
+        var plan = MockPlans.Get(signup.Plan);
+        sutProvider.GetDependency<IPricingClient>().GetPlanOrThrow(signup.Plan).Returns(plan);
+
+        sutProvider.GetDependency<IPolicyRequirementQuery>()
+            .GetAsync<AutomaticUserConfirmationPolicyRequirement>(signup.Owner.Id)
+            .Returns(new AutomaticUserConfirmationPolicyRequirement([]));
+
+        sutProvider.GetDependency<IPolicyRequirementQuery>()
+            .GetAsync<SingleOrganizationPolicyRequirement>(signup.Owner.Id)
+            .Returns(new SingleOrganizationPolicyRequirement([]));
+
+        await sutProvider.Sut.SignUpOrganizationAsync(signup);
+
+        await sutProvider.GetDependency<IOrganizationRepository>().Received(1).CreateAsync(
+            Arg.Is<Organization>(o =>
+                o.Seats == plan.PasswordManager.BaseSeats &&
+                o.SmSeats == plan.SecretsManager.BaseSeats));
+        await sutProvider.GetDependency<IOrganizationBillingService>().DidNotReceiveWithAnyArgs().Finalize(default);
+    }
+
+    [Theory]
     [BitAutoData(false, 500, null)]
     [BitAutoData(false, 1, 1)]
     [BitAutoData(true, 500, 1)]
