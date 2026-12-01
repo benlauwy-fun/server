@@ -5,6 +5,7 @@ using Bit.Api.IntegrationTest.Helpers;
 using Bit.Core;
 using Bit.Core.AdminConsole.Entities;
 using Bit.Core.AdminConsole.Enums;
+using Bit.Core.AdminConsole.OrganizationFeatures.AccountRecovery;
 using Bit.Core.AdminConsole.Repositories;
 using Bit.Core.Billing.Enums;
 using Bit.Core.Entities;
@@ -110,6 +111,7 @@ public class OrganizationUsersControllerRecoverAccountOtherOrganizationsTests : 
 
         // Assert
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains(new SoleOwnerOfAnotherOrganizationError().Message, await response.Content.ReadAsStringAsync());
 
         var userAfter = await _factory.GetService<IUserRepository>().GetByIdAsync(targetOrganizationUser.UserId!.Value);
         Assert.Equal(userBefore!.MasterPassword, userAfter!.MasterPassword);
