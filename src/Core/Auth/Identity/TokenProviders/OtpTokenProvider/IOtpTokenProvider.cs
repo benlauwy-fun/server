@@ -25,6 +25,27 @@ public interface IOtpTokenProvider<TOptions>
     Task<string?> GenerateTokenAsync(string tokenProviderName, string purpose, string uniqueIdentifier, string? boundValue = null);
 
     /// <summary>
+    /// Generates a token like <see cref="GenerateTokenAsync"/>, unless <paramref name="maxIssuances"/> tokens have
+    /// already been issued by this method for the same provider name, purpose, and unique identifier within the
+    /// current window. The window starts at its first issuance and lasts <paramref name="issuanceWindow"/>. When the
+    /// limit is reached, no token is generated and any stored token is left unchanged.
+    /// </summary>
+    /// <remarks>
+    /// Pair this with <see cref="ValidateTokenWithFailureLimitAsync"/>. Generating a new token resets that method's
+    /// failed-attempt count, so without an issuance limit a caller could get unlimited guesses by requesting new
+    /// tokens. The count is read and written back in separate cache operations, so issuances made in parallel can
+    /// read the same count.
+    /// </remarks>
+    /// <param name="tokenProviderName">Name of the token provider, used to distinguish different token providers that may inject this class</param>
+    /// <param name="purpose">Purpose of the OTP token, used to distinguish different types of tokens.</param>
+    /// <param name="uniqueIdentifier">Unique identifier to distinguish one request from another</param>
+    /// <param name="maxIssuances">Number of tokens that may be issued per window. Must be positive.</param>
+    /// <param name="issuanceWindow">Length of the window. Must be positive.</param>
+    /// <param name="boundValue">Optional value the generated token is bound to, as for <see cref="GenerateTokenAsync"/>.</param>
+    /// <returns>generated token | null if an input is empty or the issuance limit is reached</returns>
+    Task<string?> GenerateTokenWithIssuanceLimitAsync(string tokenProviderName, string purpose, string uniqueIdentifier, int maxIssuances, TimeSpan issuanceWindow, string? boundValue = null);
+
+    /// <summary>
     /// Validates the provided token against the stored value in the distributed cache.
     /// </summary>
     /// <remarks>

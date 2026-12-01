@@ -8,6 +8,9 @@ using Bit.Test.Common.AutoFixture;
 using Bit.Test.Common.AutoFixture.Attributes;
 using Duende.IdentityModel;
 using Duende.IdentityServer.Validation;
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 using Xunit;
 
@@ -41,7 +44,7 @@ public class SendEmailOtpRequestValidatorTests
         // Verify no OTP generation or email sending occurred
         await sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
             .DidNotReceive()
-            .GenerateTokenAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>());
+            .GenerateTokenWithIssuanceLimitAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<string>());
 
         await sutProvider.GetDependency<IMailService>()
             .DidNotReceive()
@@ -74,7 +77,7 @@ public class SendEmailOtpRequestValidatorTests
         // Verify no OTP generation or email sending occurred
         await sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
             .DidNotReceive()
-            .GenerateTokenAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>());
+            .GenerateTokenWithIssuanceLimitAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<string>());
 
         await sutProvider.GetDependency<IMailService>()
             .DidNotReceive()
@@ -100,10 +103,12 @@ public class SendEmailOtpRequestValidatorTests
         var expectedUniqueId = string.Format(CultureInfo.InvariantCulture, SendAccessConstants.OtpToken.TokenUniqueIdentifier, sendId, email);
 
         sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
-            .GenerateTokenAsync(
+            .GenerateTokenWithIssuanceLimitAsync(
                 SendAccessConstants.OtpToken.TokenProviderName,
                 SendAccessConstants.OtpToken.Purpose,
-                expectedUniqueId)
+                expectedUniqueId,
+                5,
+                TimeSpan.FromHours(1))
             .Returns(generatedToken);
 
         emailOtp = emailOtp with { emails = [email] };
@@ -119,10 +124,12 @@ public class SendEmailOtpRequestValidatorTests
         // Verify OTP generation
         await sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
             .Received(1)
-            .GenerateTokenAsync(
+            .GenerateTokenWithIssuanceLimitAsync(
                 SendAccessConstants.OtpToken.TokenProviderName,
                 SendAccessConstants.OtpToken.Purpose,
-                expectedUniqueId);
+                expectedUniqueId,
+                5,
+                TimeSpan.FromHours(1));
 
         // Verify email sending
         await sutProvider.GetDependency<IMailService>()
@@ -148,7 +155,7 @@ public class SendEmailOtpRequestValidatorTests
         emailOtp = emailOtp with { emails = [email] };
 
         sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
-            .GenerateTokenAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>())
+            .GenerateTokenWithIssuanceLimitAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<string>())
             .Returns((string)null); // Generation fails
 
         // Act
@@ -185,11 +192,12 @@ public class SendEmailOtpRequestValidatorTests
         var expectedUniqueId = string.Format(CultureInfo.InvariantCulture, SendAccessConstants.OtpToken.TokenUniqueIdentifier, sendId, email);
 
         sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
-            .ValidateTokenAsync(
+            .ValidateTokenWithFailureLimitAsync(
                 otp,
                 SendAccessConstants.OtpToken.TokenProviderName,
                 SendAccessConstants.OtpToken.Purpose,
-                expectedUniqueId)
+                expectedUniqueId,
+                5)
             .Returns(true);
 
         // Act
@@ -208,7 +216,7 @@ public class SendEmailOtpRequestValidatorTests
         // Verify OTP validation was called
         await sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
             .Received(1)
-            .ValidateTokenAsync(otp, SendAccessConstants.OtpToken.TokenProviderName, SendAccessConstants.OtpToken.Purpose, expectedUniqueId);
+            .ValidateTokenWithFailureLimitAsync(otp, SendAccessConstants.OtpToken.TokenProviderName, SendAccessConstants.OtpToken.Purpose, expectedUniqueId, 5);
 
         // Verify no email was sent (validation only)
         await sutProvider.GetDependency<IMailService>()
@@ -242,11 +250,12 @@ public class SendEmailOtpRequestValidatorTests
         var expectedUniqueId = string.Format(CultureInfo.InvariantCulture, SendAccessConstants.OtpToken.TokenUniqueIdentifier, sendId, normalizedEmail);
 
         sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
-            .ValidateTokenAsync(
+            .ValidateTokenWithFailureLimitAsync(
                 otp,
                 SendAccessConstants.OtpToken.TokenProviderName,
                 SendAccessConstants.OtpToken.Purpose,
-                expectedUniqueId)
+                expectedUniqueId,
+                5)
             .Returns(true);
 
         // Act
@@ -262,7 +271,7 @@ public class SendEmailOtpRequestValidatorTests
         // OTP validation ran against the normalized cache key, not the raw mixed-case input.
         await sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
             .Received(1)
-            .ValidateTokenAsync(otp, SendAccessConstants.OtpToken.TokenProviderName, SendAccessConstants.OtpToken.Purpose, expectedUniqueId);
+            .ValidateTokenWithFailureLimitAsync(otp, SendAccessConstants.OtpToken.TokenProviderName, SendAccessConstants.OtpToken.Purpose, expectedUniqueId, 5);
     }
 
     [Theory, BitAutoData]
@@ -286,10 +295,10 @@ public class SendEmailOtpRequestValidatorTests
         var expectedUniqueId = string.Format(CultureInfo.InvariantCulture, SendAccessConstants.OtpToken.TokenUniqueIdentifier, sendId, email);
 
         sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
-            .ValidateTokenAsync(invalidOtp,
+            .ValidateTokenWithFailureLimitAsync(invalidOtp,
                 SendAccessConstants.OtpToken.TokenProviderName,
                 SendAccessConstants.OtpToken.Purpose,
-                expectedUniqueId)
+                expectedUniqueId, 5)
             .Returns(false);
 
         // Act
@@ -303,10 +312,91 @@ public class SendEmailOtpRequestValidatorTests
         // Verify OTP validation was attempted
         await sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
             .Received(1)
-            .ValidateTokenAsync(invalidOtp,
+            .ValidateTokenWithFailureLimitAsync(invalidOtp,
                 SendAccessConstants.OtpToken.TokenProviderName,
                 SendAccessConstants.OtpToken.Purpose,
-                expectedUniqueId);
+                expectedUniqueId, 5);
+    }
+
+    /// <summary>
+    /// Runs against a real <see cref="OtpTokenProvider{TOptions}"/> and in-memory cache: five wrong guesses remove
+    /// the emailed code, so the correct code no longer grants access until a new one is requested.
+    /// </summary>
+    [Theory, BitAutoData]
+    public async Task ValidateRequestAsync_FiveWrongOtps_CorrectOtpRejectedUntilReissued(
+        [AutoFixture.ValidatedTokenRequest] ValidatedTokenRequest tokenRequest,
+        Guid sendId)
+    {
+        var email = "user@example.com";
+        var emailOtp = new EmailOtp([email]);
+        var (validator, mailService) = BuildValidatorOverRealCache();
+        string sentOtp = null;
+        mailService
+            .When(m => m.SendSendEmailOtpEmailAsync(email, Arg.Any<string>(), Arg.Any<string>()))
+            .Do(call => sentOtp = call.ArgAt<string>(1));
+
+        await ValidateAsync(validator, tokenRequest, emailOtp, sendId, email, null);
+        Assert.NotNull(sentOtp);
+        var wrongOtp = sentOtp == "000000" ? "111111" : "000000";
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.True((await ValidateAsync(validator, tokenRequest, emailOtp, sendId, email, wrongOtp)).IsError);
+        }
+
+        Assert.True((await ValidateAsync(validator, tokenRequest, emailOtp, sendId, email, sentOtp)).IsError);
+
+        await ValidateAsync(validator, tokenRequest, emailOtp, sendId, email, null);
+        Assert.False((await ValidateAsync(validator, tokenRequest, emailOtp, sendId, email, sentOtp)).IsError);
+    }
+
+    /// <summary>
+    /// Requesting fresh codes cannot reset the wrong-guess limit indefinitely: after five codes in the window no
+    /// further code is emailed, and the response looks the same as when one is.
+    /// </summary>
+    [Theory, BitAutoData]
+    public async Task ValidateRequestAsync_IssuanceLimitReached_SendsNoEmailAndKeepsResponse(
+        [AutoFixture.ValidatedTokenRequest] ValidatedTokenRequest tokenRequest,
+        Guid sendId)
+    {
+        var email = "user@example.com";
+        var emailOtp = new EmailOtp([email]);
+        var (validator, mailService) = BuildValidatorOverRealCache();
+
+        GrantValidationResult issuedResult = null;
+        for (var i = 0; i < 5; i++)
+        {
+            issuedResult = await ValidateAsync(validator, tokenRequest, emailOtp, sendId, email, null);
+        }
+
+        var limitedResult = await ValidateAsync(validator, tokenRequest, emailOtp, sendId, email, null);
+
+        await mailService.Received(5).SendSendEmailOtpEmailAsync(email, Arg.Any<string>(), Arg.Any<string>());
+        Assert.True(limitedResult.IsError);
+        Assert.Equal(issuedResult.Error, limitedResult.Error);
+        Assert.Equal(issuedResult.ErrorDescription, limitedResult.ErrorDescription);
+    }
+
+    private static (SendEmailOtpRequestValidator Validator, IMailService MailService) BuildValidatorOverRealCache()
+    {
+        var otpTokenProvider = new OtpTokenProvider<DefaultOtpTokenProviderOptions>(
+            new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())),
+            Options.Create(new DefaultOtpTokenProviderOptions()),
+            TimeProvider.System);
+        var mailService = Substitute.For<IMailService>();
+        var logger = Substitute.For<Microsoft.Extensions.Logging.ILogger<SendEmailOtpRequestValidator>>();
+        return (new SendEmailOtpRequestValidator(logger, otpTokenProvider, mailService), mailService);
+    }
+
+    private static Task<GrantValidationResult> ValidateAsync(
+        SendEmailOtpRequestValidator validator,
+        ValidatedTokenRequest tokenRequest,
+        EmailOtp emailOtp,
+        Guid sendId,
+        string email,
+        string otp)
+    {
+        tokenRequest.Raw = SendAccessTestUtilities.CreateValidatedTokenRequest(sendId, email, otp);
+        return validator.ValidateRequestAsync(new ExtensionGrantValidationContext { Request = tokenRequest }, emailOtp, sendId);
     }
 
     [Fact]

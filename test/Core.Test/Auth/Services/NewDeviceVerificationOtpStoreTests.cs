@@ -23,8 +23,8 @@ public class NewDeviceVerificationOtpStoreTests
         var code = "123456";
 
         sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
-            .GenerateTokenAsync("NewDeviceVerification", "NewDeviceVerificationCode",
-                $"{user.Id}_{user.SecurityStamp}", deviceIdentifier)
+            .GenerateTokenWithIssuanceLimitAsync("NewDeviceVerification", "NewDeviceVerificationCode",
+                $"{user.Id}_{user.SecurityStamp}", 5, TimeSpan.FromHours(1), deviceIdentifier)
             .Returns(code);
 
         Assert.Equal(code, await sutProvider.Sut.IssueAsync(user, deviceIdentifier));
@@ -38,8 +38,8 @@ public class NewDeviceVerificationOtpStoreTests
         var otp = "123456";
 
         sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
-            .ValidateTokenAsync(otp, "NewDeviceVerification", "NewDeviceVerificationCode",
-                $"{user.Id}_{user.SecurityStamp}", deviceIdentifier)
+            .ValidateTokenWithFailureLimitAsync(otp, "NewDeviceVerification", "NewDeviceVerificationCode",
+                $"{user.Id}_{user.SecurityStamp}", 5, deviceIdentifier)
             .Returns(true);
 
         Assert.True(await sutProvider.Sut.ValidateAndConsumeAsync(user, deviceIdentifier, otp));
@@ -55,8 +55,8 @@ public class NewDeviceVerificationOtpStoreTests
 
         await sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
             .Received(1)
-            .ValidateTokenAsync("", "NewDeviceVerification", "NewDeviceVerificationCode",
-                $"{user.Id}_{user.SecurityStamp}", deviceIdentifier);
+            .ValidateTokenWithFailureLimitAsync("", "NewDeviceVerification", "NewDeviceVerificationCode",
+                $"{user.Id}_{user.SecurityStamp}", 5, deviceIdentifier);
     }
 
     // TODO: PM-43465 - Delete this test along with GetPendingDeviceIdentifierAsync once mobile sends the
@@ -140,6 +140,50 @@ public class NewDeviceVerificationOtpStoreTests
 
         Assert.False(
             await sutProvider.Sut.ValidateAndConsumeAsync(user, "submitting-device-identifier", code));
+    }
+
+    /// <summary>
+    /// Five wrong guesses remove the code, so the correct code no longer verifies until a new one is issued.
+    /// </summary>
+    [Theory, BitAutoData]
+    public async Task ValidateAndConsumeAsync_FiveWrongGuesses_RemovesCode(User user)
+    {
+        var sutProvider = BuildSutProviderOverRealCache();
+        var deviceIdentifier = "device-identifier";
+
+        var code = await sutProvider.Sut.IssueAsync(user, deviceIdentifier);
+        var wrongCode = code == "000000" ? "111111" : "000000";
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.False(await sutProvider.Sut.ValidateAndConsumeAsync(user, deviceIdentifier, wrongCode));
+        }
+
+        Assert.False(await sutProvider.Sut.ValidateAndConsumeAsync(user, deviceIdentifier, code));
+
+        var newCode = await sutProvider.Sut.IssueAsync(user, deviceIdentifier);
+        Assert.True(await sutProvider.Sut.ValidateAndConsumeAsync(user, deviceIdentifier, newCode));
+    }
+
+    /// <summary>
+    /// Requesting fresh codes cannot reset the wrong-guess limit indefinitely: after five codes in the window no
+    /// further code is issued and the pending code is left as it was.
+    /// </summary>
+    [Theory, BitAutoData]
+    public async Task IssueAsync_IssuanceLimitReached_ReturnsNullAndKeepsPendingCode(User user)
+    {
+        var sutProvider = BuildSutProviderOverRealCache();
+        var deviceIdentifier = "device-identifier";
+
+        string? lastCode = null;
+        for (var i = 0; i < 5; i++)
+        {
+            lastCode = await sutProvider.Sut.IssueAsync(user, deviceIdentifier);
+            Assert.NotNull(lastCode);
+        }
+
+        Assert.Null(await sutProvider.Sut.IssueAsync(user, "other-device"));
+        Assert.Equal(deviceIdentifier, await sutProvider.Sut.GetPendingDeviceIdentifierAsync(user));
+        Assert.True(await sutProvider.Sut.ValidateAndConsumeAsync(user, deviceIdentifier, lastCode));
     }
 
     // TODO: PM-43465 - Delete this test along with GetPendingDeviceIdentifierAsync once mobile sends the

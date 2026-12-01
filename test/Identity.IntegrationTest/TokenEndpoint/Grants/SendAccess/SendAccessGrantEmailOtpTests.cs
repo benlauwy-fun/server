@@ -63,7 +63,7 @@ public class SendAccessGrantEmailOtpTests(IdentityApplicationFactory _factory) :
 
                 // Mock OTP token provider
                 var otpProvider = Substitute.For<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>();
-                otpProvider.GenerateTokenAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>())
+                otpProvider.GenerateTokenWithIssuanceLimitAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<string>())
                     .Returns(generatedToken);
                 services.AddSingleton(otpProvider);
 
@@ -104,7 +104,7 @@ public class SendAccessGrantEmailOtpTests(IdentityApplicationFactory _factory) :
 
                 // Mock OTP token provider to validate successfully
                 var otpProvider = Substitute.For<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>();
-                otpProvider.ValidateTokenAsync(otp, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>())
+                otpProvider.ValidateTokenWithFailureLimitAsync(otp, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<string>())
                     .Returns(true);
                 services.AddSingleton(otpProvider);
 
@@ -144,7 +144,7 @@ public class SendAccessGrantEmailOtpTests(IdentityApplicationFactory _factory) :
 
                 // Mock OTP token provider to validate as false
                 var otpProvider = Substitute.For<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>();
-                otpProvider.ValidateTokenAsync(invalidOtp, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>())
+                otpProvider.ValidateTokenWithFailureLimitAsync(invalidOtp, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<string>())
                     .Returns(false);
                 services.AddSingleton(otpProvider);
 
@@ -182,7 +182,7 @@ public class SendAccessGrantEmailOtpTests(IdentityApplicationFactory _factory) :
 
                 // Mock OTP token provider to fail generation
                 var otpProvider = Substitute.For<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>();
-                otpProvider.GenerateTokenAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>())
+                otpProvider.GenerateTokenWithIssuanceLimitAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<string>())
                     .Returns((string)null);
                 services.AddSingleton(otpProvider);
 

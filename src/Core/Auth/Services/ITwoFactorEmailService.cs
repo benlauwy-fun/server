@@ -12,6 +12,7 @@ public interface ITwoFactorEmailService
     /// <param name="deviceIdentifier">Identifier of the device the code is being issued for</param>
     /// <exception cref="ArgumentException">Thrown if the device identifier is not provided</exception>
     /// <exception cref="ArgumentNullException">Thrown if the user does not have an email for email 2FA</exception>
+    /// <exception cref="Bit.Core.Exceptions.BadRequestException">Thrown if too many login codes were issued recently</exception>
     Task SendTwoFactorLoginEmailAsync(User user, string deviceIdentifier);
 
     /// <summary>
@@ -22,12 +23,13 @@ public interface ITwoFactorEmailService
     /// <param name="deviceIdentifier">Identifier of the device the code is being issued for</param>
     /// <exception cref="ArgumentException">Thrown if the device identifier is not provided</exception>
     /// <exception cref="ArgumentNullException">Thrown if the user does not have an email for email 2FA</exception>
+    /// <exception cref="Bit.Core.Exceptions.BadRequestException">Thrown if too many setup codes were issued recently</exception>
     Task SendTwoFactorSetupEmailAsync(User user, string deviceIdentifier);
 
     /// <summary>
     /// Sends a new device verification email to the user with an OTP token that only the requesting device
     /// can redeem. At most one such code is ever live per user - issuing a new one, for any device,
-    /// invalidates whichever code came before it.
+    /// invalidates whichever code came before it. Once too many codes were issued recently, nothing is sent.
     /// </summary>
     /// <param name="user">The user to whom the email should be sent</param>
     /// <param name="deviceIdentifier">Identifier of the device the code is being issued for</param>
@@ -37,7 +39,8 @@ public interface ITwoFactorEmailService
 
     /// <summary>
     /// Verifies a new device verification OTP against the device it was issued for. A code issued for a
-    /// different device identifier does not verify, even when the code itself is correct.
+    /// different device identifier does not verify, even when the code itself is correct. After a fixed number
+    /// of failed attempts the code is removed, and no code verifies until a new one is issued.
     /// </summary>
     /// <param name="user">The user attempting verification</param>
     /// <param name="deviceIdentifier">Identifier of the device submitting the code</param>
@@ -60,6 +63,7 @@ public interface ITwoFactorEmailService
     /// <summary>
     /// Verifies a login two-factor code against the device it was issued for. A code issued for a different
     /// device does not verify, even when the code itself is correct. A valid code is consumed.
+    /// After a fixed number of failed attempts the code is removed, and no code verifies until a new one is issued.
     /// </summary>
     /// <param name="user">The user attempting to log in</param>
     /// <param name="deviceIdentifier">Identifier of the device submitting the code; a blank value never verifies</param>
@@ -70,6 +74,7 @@ public interface ITwoFactorEmailService
     /// <summary>
     /// Verifies an email two-factor setup code against the device it was issued for. A code issued for a different
     /// device does not verify, even when the code itself is correct. A valid code is consumed.
+    /// After a fixed number of failed attempts the code is removed, and no code verifies until a new one is issued.
     /// </summary>
     /// <param name="user">The user setting up email two-factor</param>
     /// <param name="deviceIdentifier">Identifier of the device submitting the code; a blank value never verifies</param>

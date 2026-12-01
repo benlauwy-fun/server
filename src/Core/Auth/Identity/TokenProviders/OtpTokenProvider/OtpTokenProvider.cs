@@ -28,6 +28,11 @@ public class OtpTokenProvider<TOptions>(
     /// </summary>
     private readonly string _cacheKeyFormat = "{0}_{1}_{2}";
 
+    /// <summary>
+    /// Used to store and fetch the issuance counts kept by <see cref="GenerateTokenWithIssuanceLimitAsync"/>.
+    /// </summary>
+    private readonly string _issuanceCacheKeyFormat = "{0}_{1}_Issuances_{2}";
+
     public async Task<string?> GenerateTokenAsync(string tokenProviderName, string purpose, string uniqueIdentifier, string? boundValue = null)
     {
         if (string.IsNullOrEmpty(tokenProviderName)
@@ -55,6 +60,42 @@ public class OtpTokenProvider<TOptions>(
         };
         await _distributedCache.SetAsync(cacheKey, JsonSerializer.SerializeToUtf8Bytes(entry), cacheEntryOptions);
         return token;
+    }
+
+    public async Task<string?> GenerateTokenWithIssuanceLimitAsync(string tokenProviderName, string purpose, string uniqueIdentifier, int maxIssuances, TimeSpan issuanceWindow, string? boundValue = null)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxIssuances);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(issuanceWindow, TimeSpan.Zero);
+
+        if (string.IsNullOrEmpty(tokenProviderName)
+            || string.IsNullOrEmpty(purpose)
+            || string.IsNullOrEmpty(uniqueIdentifier))
+        {
+            return null;
+        }
+
+        var issuanceCacheKey = string.Format(
+            CultureInfo.InvariantCulture, _issuanceCacheKeyFormat, tokenProviderName, purpose, uniqueIdentifier);
+        var now = _timeProvider.GetUtcNow();
+        var issuances = await GetEntryAsync<OtpIssuanceEntry>(issuanceCacheKey);
+        if (issuances == null || issuances.WindowEndsAt <= now)
+        {
+            issuances = new OtpIssuanceEntry { WindowEndsAt = now + issuanceWindow };
+        }
+
+        if (issuances.Count >= maxIssuances)
+        {
+            return null;
+        }
+
+        // Counted before the token is stored, so a failure between the two writes cannot issue an uncounted token.
+        issuances.Count++;
+        await _distributedCache.SetAsync(
+            issuanceCacheKey,
+            JsonSerializer.SerializeToUtf8Bytes(issuances),
+            new DistributedCacheEntryOptions { AbsoluteExpiration = issuances.WindowEndsAt });
+
+        return await GenerateTokenAsync(tokenProviderName, purpose, uniqueIdentifier, boundValue);
     }
 
     public async Task<bool> ValidateTokenAsync(string token, string tokenProviderName, string purpose, string uniqueIdentifier, string? boundValue = null)
@@ -126,7 +167,7 @@ public class OtpTokenProvider<TOptions>(
         }
 
         var cacheKey = BuildCacheKey(tokenProviderName, purpose, uniqueIdentifier);
-        var entry = await GetEntryAsync(cacheKey);
+        var entry = await GetEntryAsync<OtpCacheEntry>(cacheKey);
         if (entry == null)
         {
             return null;
@@ -141,7 +182,7 @@ public class OtpTokenProvider<TOptions>(
         return string.Format(CultureInfo.InvariantCulture, _cacheKeyFormat, tokenProviderName, purpose, uniqueIdentifier);
     }
 
-    private async Task<OtpCacheEntry?> GetEntryAsync(string cacheKey)
+    private async Task<T?> GetEntryAsync<T>(string cacheKey) where T : class
     {
         var cachedValue = await _distributedCache.GetAsync(cacheKey);
         if (cachedValue == null || cachedValue.Length == 0)
@@ -151,7 +192,7 @@ public class OtpTokenProvider<TOptions>(
 
         try
         {
-            return JsonSerializer.Deserialize<OtpCacheEntry>(cachedValue);
+            return JsonSerializer.Deserialize<T>(cachedValue);
         }
         catch (JsonException)
         {
@@ -174,5 +215,18 @@ public class OtpTokenProvider<TOptions>(
         /// Failed attempts counted by <see cref="ValidateTokenWithFailureLimitAsync"/>.
         /// </summary>
         public int FailedAttempts { get; set; }
+    }
+
+    private sealed class OtpIssuanceEntry
+    {
+        /// <summary>
+        /// Tokens issued by <see cref="GenerateTokenWithIssuanceLimitAsync"/> in the current window.
+        /// </summary>
+        public int Count { get; set; }
+
+        /// <summary>
+        /// When the current window ends. Fixed at the window's first issuance, so later issuances do not extend it.
+        /// </summary>
+        public DateTimeOffset WindowEndsAt { get; set; }
     }
 }

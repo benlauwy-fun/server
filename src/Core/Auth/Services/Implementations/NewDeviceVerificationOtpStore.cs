@@ -11,6 +11,9 @@ public class NewDeviceVerificationOtpStore(
 {
     private const string TokenProviderName = "NewDeviceVerification";
     private const string Purpose = "NewDeviceVerificationCode";
+    private const int MaxFailedAttempts = 5;
+    private const int MaxIssuances = 5;
+    private static readonly TimeSpan _issuanceWindow = TimeSpan.FromHours(1);
 
     // TODO: PM-43465 - Delete this, along with every other pending-device member in this file, once mobile
     // sends the Device-Identifier header on the resend request (PM-43467) and that release has aged out of
@@ -34,10 +37,14 @@ public class NewDeviceVerificationOtpStore(
     private readonly IDistributedCache _distributedCache = distributedCache;
 
     /// <inheritdoc />
-    public async Task<string> IssueAsync(User user, string deviceIdentifier)
+    public async Task<string?> IssueAsync(User user, string deviceIdentifier)
     {
-        var code = await _otpTokenProvider.GenerateTokenAsync(
-            TokenProviderName, Purpose, UniqueIdentifier(user), deviceIdentifier);
+        var code = await _otpTokenProvider.GenerateTokenWithIssuanceLimitAsync(
+            TokenProviderName, Purpose, UniqueIdentifier(user), MaxIssuances, _issuanceWindow, deviceIdentifier);
+        if (code == null)
+        {
+            return null;
+        }
 
         // TODO: PM-43465 - Delete this write, along with every other pending-device member in this file,
         // once mobile sends the Device-Identifier header on the resend request (PM-43467) and that release
@@ -45,14 +52,14 @@ public class NewDeviceVerificationOtpStore(
         await _distributedCache.SetStringAsync(
             PendingDeviceKey(user), deviceIdentifier, _pendingDeviceCacheEntryOptions);
 
-        return code!;
+        return code;
     }
 
     /// <inheritdoc />
     public Task<bool> ValidateAndConsumeAsync(User user, string deviceIdentifier, string? otp)
     {
-        return _otpTokenProvider.ValidateTokenAsync(
-            otp ?? "", TokenProviderName, Purpose, UniqueIdentifier(user), deviceIdentifier);
+        return _otpTokenProvider.ValidateTokenWithFailureLimitAsync(
+            otp ?? "", TokenProviderName, Purpose, UniqueIdentifier(user), MaxFailedAttempts, deviceIdentifier);
     }
 
     // TODO: PM-43465 - Delete this method, along with every other pending-device member in this file, once

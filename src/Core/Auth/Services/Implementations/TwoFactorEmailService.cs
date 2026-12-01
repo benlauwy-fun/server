@@ -7,6 +7,7 @@ using Bit.Core.Auth.Enums;
 using Bit.Core.Auth.Identity.TokenProviders;
 using Bit.Core.Context;
 using Bit.Core.Entities;
+using Bit.Core.Exceptions;
 using Bit.Core.Services;
 using Core.Auth.Enums;
 
@@ -17,6 +18,9 @@ public class TwoFactorEmailService : ITwoFactorEmailService
     private const string TokenProviderName = "TwoFactorEmail";
     private const string LoginPurpose = "LoginCode";
     private const string SetupPurpose = "SetupCode";
+    private const int MaxFailedAttempts = 5;
+    private const int MaxIssuances = 5;
+    private static readonly TimeSpan _issuanceWindow = TimeSpan.FromHours(1);
 
     private readonly ICurrentContext _currentContext;
     private readonly IMailService _mailService;
@@ -59,6 +63,12 @@ public class TwoFactorEmailService : ITwoFactorEmailService
         ArgumentException.ThrowIfNullOrWhiteSpace(deviceIdentifier);
 
         var code = await _newDeviceVerificationOtpStore.IssueAsync(user, deviceIdentifier);
+        if (code == null)
+        {
+            // The issuance limit is reached. Callers keep their usual response, so the limit reveals nothing
+            // about the credentials that led here.
+            return;
+        }
 
         var deviceType = _currentContext.DeviceType?.GetType().GetMember(_currentContext.DeviceType?.ToString())
             .FirstOrDefault()?.GetCustomAttribute<DisplayAttribute>()?.GetName() ?? "Unknown Browser";
@@ -96,8 +106,8 @@ public class TwoFactorEmailService : ITwoFactorEmailService
             return false;
         }
 
-        return await _otpTokenProvider.ValidateTokenAsync(
-            token, TokenProviderName, LoginPurpose, UniqueIdentifier(user), deviceIdentifier);
+        return await _otpTokenProvider.ValidateTokenWithFailureLimitAsync(
+            token, TokenProviderName, LoginPurpose, UniqueIdentifier(user), MaxFailedAttempts, deviceIdentifier);
     }
 
     /// <inheritdoc />
@@ -110,8 +120,8 @@ public class TwoFactorEmailService : ITwoFactorEmailService
             return false;
         }
 
-        return await _otpTokenProvider.ValidateTokenAsync(
-            token, TokenProviderName, SetupPurpose, UniqueIdentifier(user), deviceIdentifier);
+        return await _otpTokenProvider.ValidateTokenWithFailureLimitAsync(
+            token, TokenProviderName, SetupPurpose, UniqueIdentifier(user), MaxFailedAttempts, deviceIdentifier);
     }
 
     /// <summary>
@@ -123,12 +133,14 @@ public class TwoFactorEmailService : ITwoFactorEmailService
     /// <param name="deviceIdentifier">The device the code is bound to</param>
     /// <param name="emailPurpose">The purpose of the email</param>
     /// <exception cref="ArgumentNullException">Thrown if the user does not have an email set up for 2FA</exception>
+    /// <exception cref="BadRequestException">Thrown if too many codes were issued recently</exception>
     private async Task VerifyAndSendTwoFactorEmailAsync(
         User user, string otpPurpose, string deviceIdentifier, TwoFactorEmailPurpose emailPurpose)
     {
         var email = GetUserTwoFactorEmail(user);
-        var token = await _otpTokenProvider.GenerateTokenAsync(
-            TokenProviderName, otpPurpose, UniqueIdentifier(user), deviceIdentifier);
+        var token = await _otpTokenProvider.GenerateTokenWithIssuanceLimitAsync(
+            TokenProviderName, otpPurpose, UniqueIdentifier(user), MaxIssuances, _issuanceWindow, deviceIdentifier)
+            ?? throw new BadRequestException("Too many verification codes requested. Try again later.");
 
         var deviceType = _currentContext.DeviceType?.GetType().GetMember(_currentContext.DeviceType?.ToString())
             .FirstOrDefault()?.GetCustomAttribute<DisplayAttribute>()?.GetName() ?? "Unknown Browser";

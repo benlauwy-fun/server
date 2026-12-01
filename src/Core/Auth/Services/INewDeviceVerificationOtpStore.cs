@@ -10,16 +10,19 @@ public interface INewDeviceVerificationOtpStore
 {
     /// <summary>
     /// Generates a code, binds it to the given device, and replaces any code already pending for the user.
+    /// Issues at most a fixed number of codes per user per window; past that, nothing is issued and any pending
+    /// code is left unchanged.
     /// </summary>
     /// <param name="user">The user the code is being issued for</param>
     /// <param name="deviceIdentifier">Identifier of the device the code is being issued for</param>
-    /// <returns>The generated code</returns>
-    Task<string> IssueAsync(User user, string deviceIdentifier);
+    /// <returns>The generated code, or <see langword="null"/> if the issuance limit is reached</returns>
+    Task<string?> IssueAsync(User user, string deviceIdentifier);
 
     /// <summary>
     /// Validates a code against the device it was issued for. A code issued for a different device identifier
     /// does not validate, even when the code itself is correct. A valid code is consumed and cannot be
-    /// redeemed again.
+    /// redeemed again. After a fixed number of failed attempts the pending code is removed, and no code
+    /// validates until a new one is issued.
     /// </summary>
     /// <param name="user">The user attempting verification</param>
     /// <param name="deviceIdentifier">Identifier of the device submitting the code</param>
