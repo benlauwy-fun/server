@@ -37,6 +37,17 @@ public class OrganizationUserEmailChangeCommand(
 
     public async Task RequestAsync(User user, Guid organizationId, string newEmail)
     {
+        if (user.UsesKeyConnector)
+        {
+            throw new BadRequestException(ChangeNoLongerAllowedError);
+        }
+
+        var organizationUser = await organizationUserRepository.GetByOrganizationAsync(organizationId, user.Id);
+        if (organizationUser is null || organizationUser.Status == OrganizationUserStatusType.Revoked)
+        {
+            throw new BadRequestException(ChangeNoLongerAllowedError);
+        }
+
         await organizationDomainAllowEmailChangeQuery.ValidateAllowedAsync(user, newEmail);
 
         var existingUser = await userRepository.GetByEmailAsync(newEmail);
@@ -85,10 +96,10 @@ public class OrganizationUserEmailChangeCommand(
         }
 
         var newDomain = CoreHelpers.GetEmailDomain(tokenable.NewEmail);
-        var organizationDomain = string.IsNullOrWhiteSpace(newDomain)
-            ? null
-            : await organizationDomainRepository.GetDomainByOrgIdAndDomainNameAsync(tokenable.OrganizationId, newDomain);
-        if (organizationDomain?.VerifiedDate is null)
+        var verifiedDomains = await organizationDomainRepository
+            .GetVerifiedDomainsByOrganizationIdsAsync([tokenable.OrganizationId]);
+        if (string.IsNullOrWhiteSpace(newDomain) ||
+            !verifiedDomains.Any(d => string.Equals(d.DomainName, newDomain, StringComparison.OrdinalIgnoreCase)))
         {
             throw new BadRequestException(ChangeNoLongerAllowedError);
         }

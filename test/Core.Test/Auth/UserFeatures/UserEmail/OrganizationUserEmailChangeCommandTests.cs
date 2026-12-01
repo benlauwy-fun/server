@@ -26,9 +26,11 @@ public class OrganizationUserEmailChangeCommandTests
 
     [Theory, BitAutoData]
     public async Task RequestAsync_MailsConfirmationToNewEmail_AndDoesNotChangeAccount(
-        SutProvider<OrganizationUserEmailChangeCommand> sutProvider, User user, Guid organizationId)
+        SutProvider<OrganizationUserEmailChangeCommand> sutProvider, User user, OrganizationUser organizationUser,
+        Guid organizationId)
     {
         user.Email = _currentEmail;
+        ArrangeRequestableMember(sutProvider, user, organizationUser, organizationId);
         sutProvider.GetDependency<IDataProtectorTokenFactory<OrganizationUserEmailChangeTokenable>>()
             .Protect(Arg.Is<OrganizationUserEmailChangeTokenable>(t =>
                 t.UserId == user.Id && t.OrganizationId == organizationId
@@ -48,14 +50,48 @@ public class OrganizationUserEmailChangeCommandTests
 
     [Theory, BitAutoData]
     public async Task RequestAsync_EmailOwnedByAnotherUser_ThrowsAndSendsNothing(
-        SutProvider<OrganizationUserEmailChangeCommand> sutProvider, User user, User otherUser, Guid organizationId)
+        SutProvider<OrganizationUserEmailChangeCommand> sutProvider, User user, User otherUser,
+        OrganizationUser organizationUser, Guid organizationId)
     {
+        ArrangeRequestableMember(sutProvider, user, organizationUser, organizationId);
         sutProvider.GetDependency<IUserRepository>().GetByEmailAsync(_newEmail).Returns(otherUser);
 
         var ex = await Assert.ThrowsAsync<BadRequestException>(
             () => sutProvider.Sut.RequestAsync(user, organizationId, _newEmail));
 
         Assert.Equal(ChangeEmailCommand.EmailAlreadyInUseError, ex.Message);
+        await sutProvider.GetDependency<IMailer>().DidNotReceiveWithAnyArgs()
+            .SendEmail<OrganizationUserEmailChangeConfirmationView>(default!);
+    }
+
+    [Theory, BitAutoData]
+    public async Task RequestAsync_KeyConnectorUser_ThrowsAndSendsNothing(
+        SutProvider<OrganizationUserEmailChangeCommand> sutProvider, User user, OrganizationUser organizationUser,
+        Guid organizationId)
+    {
+        ArrangeRequestableMember(sutProvider, user, organizationUser, organizationId);
+        user.UsesKeyConnector = true;
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(
+            () => sutProvider.Sut.RequestAsync(user, organizationId, _newEmail));
+
+        Assert.Equal(OrganizationUserEmailChangeCommand.ChangeNoLongerAllowedError, ex.Message);
+        await sutProvider.GetDependency<IMailer>().DidNotReceiveWithAnyArgs()
+            .SendEmail<OrganizationUserEmailChangeConfirmationView>(default!);
+    }
+
+    [Theory, BitAutoData]
+    public async Task RequestAsync_RevokedMember_ThrowsAndSendsNothing(
+        SutProvider<OrganizationUserEmailChangeCommand> sutProvider, User user, OrganizationUser organizationUser,
+        Guid organizationId)
+    {
+        ArrangeRequestableMember(sutProvider, user, organizationUser, organizationId);
+        organizationUser.Status = OrganizationUserStatusType.Revoked;
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(
+            () => sutProvider.Sut.RequestAsync(user, organizationId, _newEmail));
+
+        Assert.Equal(OrganizationUserEmailChangeCommand.ChangeNoLongerAllowedError, ex.Message);
         await sutProvider.GetDependency<IMailer>().DidNotReceiveWithAnyArgs()
             .SendEmail<OrganizationUserEmailChangeConfirmationView>(default!);
     }
@@ -152,8 +188,8 @@ public class OrganizationUserEmailChangeCommandTests
     {
         ArrangeConfirmableChange(sutProvider, user, organizationUser, organizationId);
         sutProvider.GetDependency<IOrganizationDomainRepository>()
-            .GetDomainByOrgIdAndDomainNameAsync(organizationId, "claimed.example.com")
-            .Returns(new OrganizationDomain { OrganizationId = organizationId, DomainName = "claimed.example.com" });
+            .GetVerifiedDomainsByOrganizationIdsAsync(Arg.Any<IEnumerable<Guid>>())
+            .Returns([]);
 
         var ex = await Assert.ThrowsAsync<BadRequestException>(() => sutProvider.Sut.ConfirmAsync(user, _token));
 
@@ -188,11 +224,24 @@ public class OrganizationUserEmailChangeCommandTests
             .GetUsersOrganizationClaimedStatusAsync(organizationId, Arg.Any<IEnumerable<Guid>>())
             .Returns(new Dictionary<Guid, bool> { [organizationUser.Id] = true });
 
-        var verifiedDomain = new OrganizationDomain { OrganizationId = organizationId, DomainName = "claimed.example.com" };
+        // Stored domain casing differs from the email to cover case-sensitive databases.
+        var verifiedDomain = new OrganizationDomain { OrganizationId = organizationId, DomainName = "Claimed.Example.com" };
         verifiedDomain.SetVerifiedDate();
         sutProvider.GetDependency<IOrganizationDomainRepository>()
-            .GetDomainByOrgIdAndDomainNameAsync(organizationId, "claimed.example.com")
-            .Returns(verifiedDomain);
+            .GetVerifiedDomainsByOrganizationIdsAsync(Arg.Is<IEnumerable<Guid>>(ids => ids.Contains(organizationId)))
+            .Returns([verifiedDomain]);
+    }
+
+    private static void ArrangeRequestableMember(SutProvider<OrganizationUserEmailChangeCommand> sutProvider,
+        User user, OrganizationUser organizationUser, Guid organizationId)
+    {
+        user.UsesKeyConnector = false;
+        organizationUser.OrganizationId = organizationId;
+        organizationUser.UserId = user.Id;
+        organizationUser.Status = OrganizationUserStatusType.Confirmed;
+        sutProvider.GetDependency<IOrganizationUserRepository>()
+            .GetByOrganizationAsync(organizationId, user.Id)
+            .Returns(organizationUser);
     }
 
     private static async Task AssertEmailNotChangedAsync(SutProvider<OrganizationUserEmailChangeCommand> sutProvider)
