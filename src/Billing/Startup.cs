@@ -58,7 +58,8 @@ public class Startup
         services.AddTestPlayIdTracking(globalSettings);
 
         // PayPal IPN Client
-        services.AddHttpClient<IPayPalIPNClient, PayPalIPNClient>();
+        // PayPal expects an IPN response within 30 seconds; time out verification before that.
+        services.AddHttpClient<IPayPalIPNClient, PayPalIPNClient>(client => client.Timeout = TimeSpan.FromSeconds(20));
 
         // Context
         services.AddScoped<ICurrentContext, CurrentContext>();
