@@ -1088,7 +1088,7 @@ public class AccountController : Controller
 
         var email = filteredClaims.GetFirstMatch(additionalClaimTypes.ToArray()) ??
                     filteredClaims.GetFirstMatch(JwtClaimTypes.Email, ClaimTypes.Email,
-                        Saml2ClaimTypes.Email, "mail", "emailaddress");
+                        Saml2ClaimTypes.Email, "mail", "emailaddress", "email_address", "e-mail");
         if (!string.IsNullOrWhiteSpace(email))
         {
             return email;
@@ -1112,15 +1112,16 @@ public class AccountController : Controller
 
         var name = filteredClaims.GetFirstMatch(additionalClaimTypes.ToArray()) ??
                    filteredClaims.GetFirstMatch(JwtClaimTypes.Name, ClaimTypes.Name,
-                       Saml2ClaimTypes.DisplayName, Saml2ClaimTypes.CommonName, "displayname", "cn");
+                       Saml2ClaimTypes.DisplayName, Saml2ClaimTypes.CommonName, "displayname", "display_name", "cn");
         if (!string.IsNullOrWhiteSpace(name))
         {
             return name;
         }
 
-        var givenName = filteredClaims.GetFirstMatch(Saml2ClaimTypes.GivenName, "givenname", "firstname",
-            "fn", "fname", "nickname");
-        var surname = filteredClaims.GetFirstMatch(Saml2ClaimTypes.Surname, "sn", "surname", "lastname");
+        var givenName = filteredClaims.GetFirstMatch(JwtClaimTypes.GivenName, ClaimTypes.GivenName,
+            Saml2ClaimTypes.GivenName, "givenname", "firstname", "first_name", "fn", "fname", JwtClaimTypes.NickName);
+        var surname = filteredClaims.GetFirstMatch(JwtClaimTypes.FamilyName, ClaimTypes.Surname,
+            Saml2ClaimTypes.Surname, "sn", "surname", "lastname", "last_name");
         var nameParts = new[] { givenName, surname }.Where(p => !string.IsNullOrWhiteSpace(p));
         if (nameParts.Any())
         {

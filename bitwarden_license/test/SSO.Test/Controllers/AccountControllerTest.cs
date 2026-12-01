@@ -331,6 +331,67 @@ public class AccountControllerTest
     }
 
     [Theory, BitAutoData]
+    public async Task ExternalCallback_OtherOidClaimBeforeEmailOid_UsesEmailOidClaim(
+        SutProvider<AccountController> sutProvider)
+    {
+        // Arrange
+        // A user-editable OID attribute holding another member's email comes first in the assertion.
+        var orgId = Guid.NewGuid();
+        ArrangeExternalLogin(sutProvider, orgId, new SsoConfigurationData(),
+            new Claim(JwtClaimTypes.Subject, "sub-value"),
+            new Claim(Saml2ClaimTypes.GivenName, "victim@example.com"),
+            new Claim(Saml2ClaimTypes.Email, "user@example.com"));
+
+        // Act
+        await Record.ExceptionAsync(() => sutProvider.Sut.ExternalCallback());
+
+        // Assert
+        var userRepository = sutProvider.GetDependency<IUserRepository>();
+        await userRepository.Received(1).GetByEmailAsync("user@example.com");
+        await userRepository.DidNotReceive().GetByEmailAsync("victim@example.com");
+    }
+
+    [Theory, BitAutoData]
+    public async Task ExternalCallback_OnlyNonEmailOidClaimHasEmailValue_DoesNotUseItAsEmail(
+        SutProvider<AccountController> sutProvider)
+    {
+        // Arrange
+        var orgId = Guid.NewGuid();
+        ArrangeExternalLogin(sutProvider, orgId, new SsoConfigurationData(),
+            new Claim(JwtClaimTypes.Subject, "sub-value"),
+            new Claim(Saml2ClaimTypes.GivenName, "victim@example.com"));
+
+        // Act
+        var ex = await Assert.ThrowsAsync<Exception>(() => sutProvider.Sut.ExternalCallback());
+
+        // Assert
+        Assert.Equal("CannotFindEmailClaim", ex.Message);
+        await sutProvider.GetDependency<IUserRepository>().DidNotReceiveWithAnyArgs()
+            .GetByEmailAsync(default!);
+    }
+
+    [Theory, BitAutoData]
+    public async Task ExternalCallback_AdditionalEmailClaimType_MatchesOnlyTheExactType(
+        SutProvider<AccountController> sutProvider)
+    {
+        // Arrange
+        var orgId = Guid.NewGuid();
+        ArrangeExternalLogin(sutProvider, orgId,
+            new SsoConfigurationData { AdditionalEmailClaimTypes = "urn:oid:1.2.3.4" },
+            new Claim(JwtClaimTypes.Subject, "sub-value"),
+            new Claim("urn:oid:9.9.9.9", "victim@example.com"),
+            new Claim("urn:oid:1.2.3.4", "user@example.com"));
+
+        // Act
+        await Record.ExceptionAsync(() => sutProvider.Sut.ExternalCallback());
+
+        // Assert
+        var userRepository = sutProvider.GetDependency<IUserRepository>();
+        await userRepository.Received(1).GetByEmailAsync("user@example.com");
+        await userRepository.DidNotReceive().GetByEmailAsync("victim@example.com");
+    }
+
+    [Theory, BitAutoData]
     public async Task ExternalCallback_ExpectedAcrReturned_LooksUpSsoUser(
         SutProvider<AccountController> sutProvider)
     {
