@@ -527,7 +527,7 @@
     <value>You were removed from the organization managing single sign-on for your account. Create a new account to continue using Bitwarden.</value>
   </data>
   <data name="SsoUserAlreadyLinkedToAnotherIdentity" xml:space="preserve">
-    <value>Your Bitwarden account is already linked to a different single sign-on identity for this organization. Contact your administrator, or log in to Bitwarden, remove the single sign-on link from your account settings and link it again.</value>
+    <value>Your Bitwarden account is already linked to a different single sign-on identity for this organization. Contact your administrator, or log in to Bitwarden and link single sign-on again from your account settings.</value>
   </data>
   <data name="SsoEmailNotVerified" xml:space="preserve">
     <value>Your identity provider did not confirm that it verified your email address. Log in to Bitwarden and link single sign-on from your account settings, or ask your administrator to verify your email domain.</value>

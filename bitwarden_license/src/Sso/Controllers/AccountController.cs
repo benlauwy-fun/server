@@ -1161,14 +1161,15 @@ public class AccountController : Controller
     }
 
     /// <summary>
-    /// OIDC <c>email_verified</c> only vouches for the standard <c>email</c> claim, so it counts only when that claim
-    /// is the email used to find the account.
+    /// OIDC <c>email_verified</c> only vouches for the standard <c>email</c> claim (mapped to <see cref="ClaimTypes.Email"/>
+    /// when inbound claim mapping is on), so it counts only when that claim is the email used to find the account.
     /// </summary>
     private static bool IsEmailVerifiedByIdentityProvider(IEnumerable<Claim> claims, string? email)
     {
         var claimList = claims.ToList();
         var emailIsStandardClaim = !string.IsNullOrWhiteSpace(email) && claimList.Any(c =>
-            c.Type == JwtClaimTypes.Email && string.Equals(c.Value, email, StringComparison.OrdinalIgnoreCase));
+            c.Type is JwtClaimTypes.Email or ClaimTypes.Email
+            && string.Equals(c.Value, email, StringComparison.OrdinalIgnoreCase));
 
         return emailIsStandardClaim && claimList.Any(c => c.Type == JwtClaimTypes.EmailVerified
                                                           && bool.TryParse(c.Value, out var verified)
