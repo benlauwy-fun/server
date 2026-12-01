@@ -269,6 +269,11 @@ public class TwoFactorEmailLoginRequestModel : SecretVerificationRequestModel
         {
             yield return new ValidationResult("MasterPasswordHash, OTP, AccessCode, or SsoEmail2faSessionToken must be supplied.");
         }
+
+        if (!string.IsNullOrEmpty(AuthRequestAccessCode) && !Guid.TryParse(AuthRequestId, out _))
+        {
+            yield return new ValidationResult("AuthRequestId must be a valid identifier.", [nameof(AuthRequestId)]);
+        }
     }
 }
 

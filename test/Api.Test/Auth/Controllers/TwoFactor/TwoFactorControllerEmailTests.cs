@@ -568,6 +568,59 @@ public class TwoFactorControllerEmailTests
             .SendTwoFactorLoginEmailAsync(user, DeviceIdentifier);
     }
 
+    /// <summary>
+    /// A missing or malformed auth request id gets the generic delayed rejection, not an unhandled exception, so an
+    /// existing account answers the same way as an unknown email.
+    /// </summary>
+    [Theory]
+    [BitAutoData((string)null)]
+    [BitAutoData("")]
+    [BitAutoData("not-a-guid")]
+    public async Task SendEmailLogin_MalformedAuthRequestId_ThrowsGenericBadRequest(
+        string authRequestId,
+        User user)
+    {
+        var sutProvider = CreateSutProviderFindingUser(user);
+        sutProvider.GetDependency<ICurrentContext>().DeviceIdentifier = DeviceIdentifier;
+
+        var exception = await Assert.ThrowsAsync<BadRequestException>(
+            () => sutProvider.Sut.SendEmailLoginAsync(
+                new TwoFactorEmailLoginRequestModel
+                {
+                    Email = user.Email,
+                    AuthRequestId = authRequestId,
+                    AuthRequestAccessCode = "access-code",
+                }));
+
+        Assert.Equal("Cannot send two-factor email.", exception.Message);
+        await sutProvider.GetDependency<IAuthRequestRepository>()
+            .DidNotReceiveWithAnyArgs()
+            .GetByIdAsync(default);
+        await sutProvider.GetDependency<ITwoFactorEmailService>()
+            .DidNotReceiveWithAnyArgs()
+            .SendTwoFactorLoginEmailAsync(default, default);
+    }
+
+    /// <summary>
+    /// An SSO session token that fails validation gets the generic rejection, the same one an unknown email gets.
+    /// </summary>
+    [Theory, BitAutoData]
+    public async Task SendEmailLogin_InvalidSsoSessionToken_ThrowsGenericBadRequest(
+        User user)
+    {
+        var sutProvider = CreateSutProviderFindingUser(user);
+        sutProvider.GetDependency<ICurrentContext>().DeviceIdentifier = DeviceIdentifier;
+
+        var exception = await Assert.ThrowsAsync<BadRequestException>(
+            () => sutProvider.Sut.SendEmailLoginAsync(
+                new TwoFactorEmailLoginRequestModel { Email = user.Email, SsoEmail2FaSessionToken = "junk" }));
+
+        Assert.Equal("Cannot send two-factor email.", exception.Message);
+        await sutProvider.GetDependency<ITwoFactorEmailService>()
+            .DidNotReceiveWithAnyArgs()
+            .SendTwoFactorLoginEmailAsync(default, default);
+    }
+
     private static TwoFactorEmailLoginRequestModel MasterPasswordModel(User user) =>
         new() { Email = user.Email, MasterPasswordHash = MasterPasswordHash };
 

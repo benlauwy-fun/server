@@ -38,8 +38,6 @@ public class TwoFactorEmailLoginSendTests : IClassFixture<ApiApplicationFactory>
     private const string AuthRequestAccessCode = "auth-request-access-code";
     private const string CannotSendTwoFactorEmailMessage = "Cannot send two-factor email.";
     private const string DeviceIdentifierRequiredMessage = "A valid device identifier is required.";
-    private const string InvalidSsoSessionTokenMessage =
-        "a valid, non-expired SSO Email 2FA Session token is required to send 2FA emails.";
 
     private readonly HttpClient _client;
     private readonly ApiApplicationFactory _factory;
@@ -277,7 +275,7 @@ public class TwoFactorEmailLoginSendTests : IClassFixture<ApiApplicationFactory>
     }
 
     /// <summary>
-    /// An SSO session token that cannot be unprotected is rejected with a message naming the token, and no code is
+    /// An SSO session token that cannot be unprotected gets the same rejection as a wrong password, and no code is
     /// emailed.
     /// </summary>
     [Fact]
@@ -294,7 +292,7 @@ public class TwoFactorEmailLoginSendTests : IClassFixture<ApiApplicationFactory>
             headerDeviceIdentifier: DeviceIdentifier);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains(InvalidSsoSessionTokenMessage, await response.Content.ReadAsStringAsync());
+        Assert.Contains(CannotSendTwoFactorEmailMessage, await response.Content.ReadAsStringAsync());
         AssertNoCodeEmailed(_userEmail);
     }
 
@@ -314,6 +312,44 @@ public class TwoFactorEmailLoginSendTests : IClassFixture<ApiApplicationFactory>
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains(CannotSendTwoFactorEmailMessage, await response.Content.ReadAsStringAsync());
         AssertNoCodeEmailed(_userEmail);
+    }
+
+    /// <summary>
+    /// A junk SSO session token gets the same status and body for a known and an unknown account, so the response
+    /// does not reveal whether the email has an account.
+    /// </summary>
+    [Fact]
+    public async Task SendEmailLogin_InvalidSsoSessionToken_SameRejectionForKnownAndUnknownAccount()
+    {
+        await EnrollUserInEmail();
+        var unknownEmail = $"unknown-{Guid.NewGuid()}@bitwarden.com";
+
+        await AssertSameRejectionForKnownAndUnknownAccountAsync(unknownEmail, email => new Dictionary<string, string?>
+        {
+            ["Email"] = email,
+            ["SsoEmail2FaSessionToken"] = "not-a-session-token",
+        });
+    }
+
+    /// <summary>
+    /// An access code with a missing or malformed auth request id gets the same status and body for a known and an
+    /// unknown account, so the response does not reveal whether the email has an account.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not-a-guid")]
+    public async Task SendEmailLogin_AccessCodeWithInvalidAuthRequestId_SameRejectionForKnownAndUnknownAccount(
+        string? authRequestId)
+    {
+        await EnrollUserInEmail();
+        var unknownEmail = $"unknown-{Guid.NewGuid()}@bitwarden.com";
+
+        await AssertSameRejectionForKnownAndUnknownAccountAsync(unknownEmail, email => new Dictionary<string, string?>
+        {
+            ["Email"] = email,
+            ["AuthRequestId"] = authRequestId,
+            ["AuthRequestAccessCode"] = AuthRequestAccessCode,
+        });
     }
 
     // ---------------------------------------------------------------------
@@ -435,6 +471,22 @@ public class TwoFactorEmailLoginSendTests : IClassFixture<ApiApplicationFactory>
     private Task<HttpResponseMessage> SendEmailLoginAsync(
         Dictionary<string, string?> body, string? headerDeviceIdentifier) =>
         TwoFactorEmailTestHelpers.SendEmailLoginAsync(_factory, body, headerDeviceIdentifier);
+
+    private async Task AssertSameRejectionForKnownAndUnknownAccountAsync(
+        string unknownEmail, Func<string, Dictionary<string, string?>> body)
+    {
+        var knownAccountResponse = await SendEmailLoginAsync(body(_userEmail), headerDeviceIdentifier: DeviceIdentifier);
+        var unknownAccountResponse = await SendEmailLoginAsync(
+            body(unknownEmail), headerDeviceIdentifier: DeviceIdentifier);
+
+        Assert.Equal(HttpStatusCode.BadRequest, knownAccountResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, unknownAccountResponse.StatusCode);
+        Assert.Equal(
+            await knownAccountResponse.Content.ReadAsStringAsync(),
+            await unknownAccountResponse.Content.ReadAsStringAsync());
+        AssertNoCodeEmailed(_userEmail);
+        AssertNoCodeEmailed(unknownEmail);
+    }
 
     private string AssertCodeEmailed(TwoFactorEmailPurpose purpose) =>
         TwoFactorEmailAssertions.AssertCodeEmailed(_mailService, _userEmail, purpose);
