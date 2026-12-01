@@ -341,6 +341,8 @@ public class DynamicAuthenticationSchemeProvider : AuthenticationSchemeProvider
         {
             oidcOptions.Scope.AddIfNotExists(scope);
         }
+        // The callback trusts email_verified for first-time account linking, so keep it when it only comes from UserInfo.
+        oidcOptions.ClaimActions.MapUniqueJsonKey(JwtClaimTypes.EmailVerified, JwtClaimTypes.EmailVerified);
         if (!string.IsNullOrWhiteSpace(config.ExpectedReturnAcrValue))
         {
             oidcOptions.Scope.AddIfNotExists(OpenIdConnectScopes.Acr);
