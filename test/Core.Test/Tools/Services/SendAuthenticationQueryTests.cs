@@ -111,6 +111,34 @@ public class SendAuthenticationQueryTests
         yield return new object[] { CreateSend(accessCount: 0, maxAccessCount: 10, emails: "person@company.com", password: null, AuthType.Email), typeof(EmailOtp) };
         yield return new object[] { CreateSend(accessCount: 0, maxAccessCount: 10, emails: null, password: "hashedpassword", AuthType.Password), typeof(ResourcePassword) };
         yield return new object[] { CreateSend(accessCount: 0, maxAccessCount: 10, emails: null, password: null, AuthType.None), typeof(NotAuthenticated) };
+        // Sends saved before AuthType existed derive the method from their stored credentials
+        yield return new object[] { CreateSend(accessCount: 0, maxAccessCount: 10, emails: null, password: "hashedpassword", authType: null), typeof(ResourcePassword) };
+        yield return new object[] { CreateSend(accessCount: 0, maxAccessCount: 10, emails: "person@company.com", password: null, authType: null), typeof(EmailOtp) };
+        yield return new object[] { CreateSend(accessCount: 0, maxAccessCount: 10, emails: "person@company.com", password: "hashedpassword", authType: null), typeof(ResourcePassword) };
+        yield return new object[] { CreateSend(accessCount: 0, maxAccessCount: 10, emails: null, password: null, authType: null), typeof(NotAuthenticated) };
+        // An auth type without its matching credential fails closed
+        yield return new object[] { CreateSend(accessCount: 0, maxAccessCount: 10, emails: null, password: null, AuthType.Email), typeof(SendInaccessible) };
+        yield return new object[] { CreateSend(accessCount: 0, maxAccessCount: 10, emails: " , ", password: null, AuthType.Email), typeof(SendInaccessible) };
+        yield return new object[] { CreateSend(accessCount: 0, maxAccessCount: 10, emails: null, password: "hashedpassword", AuthType.Email), typeof(SendInaccessible) };
+        yield return new object[] { CreateSend(accessCount: 0, maxAccessCount: 10, emails: null, password: null, AuthType.Password), typeof(SendInaccessible) };
+        yield return new object[] { CreateSend(accessCount: 0, maxAccessCount: 10, emails: "person@company.com", password: null, AuthType.Password), typeof(SendInaccessible) };
+        yield return new object[] { CreateSend(accessCount: 0, maxAccessCount: 10, emails: null, password: null, (AuthType)99), typeof(SendInaccessible) };
+    }
+
+    [Fact]
+    public async Task GetAuthenticationMethod_WithNullAuthTypeAndPassword_ReturnsStoredPasswordHash()
+    {
+        // Arrange
+        var sendId = Guid.NewGuid();
+        var send = CreateSend(accessCount: 0, maxAccessCount: 10, emails: null, password: "hashedpassword", authType: null);
+        _sendRepository.GetByIdAsync(sendId).Returns(send);
+
+        // Act
+        var result = await _sendAuthenticationQuery.GetAuthenticationMethod(sendId);
+
+        // Assert
+        var resourcePassword = Assert.IsType<ResourcePassword>(result);
+        Assert.Equal("hashedpassword", resourcePassword.Hash);
     }
 
     [Fact]

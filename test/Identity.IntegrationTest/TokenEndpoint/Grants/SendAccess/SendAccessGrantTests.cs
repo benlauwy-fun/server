@@ -89,6 +89,85 @@ public class SendAccessGrantTests(IdentityApplicationFactory _factory) : IClassF
     }
 
     [Fact]
+    public async Task SendAccessGrant_LegacyPasswordSendWithNullAuthType_RequiresPassword()
+    {
+        // Arrange
+        var sendId = Guid.NewGuid();
+        var send = new Send
+        {
+            Id = sendId,
+            AuthType = null,
+            Password = "stored-password-hash",
+            Disabled = false,
+            AccessCount = 0,
+            MaxAccessCount = null,
+            ExpirationDate = null,
+            DeletionDate = DateTime.UtcNow.AddDays(1),
+        };
+
+        var client = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                var sendRepository = Substitute.For<ISendRepository>();
+                sendRepository.GetByIdAsync(sendId).Returns(send);
+                services.AddSingleton(sendRepository);
+            });
+        }).CreateClient();
+
+        var requestBody = SendAccessTestHelpers.CreateTokenRequestBody(sendId);
+
+        // Act
+        var response = await client.PostAsync("/connect/token", requestBody);
+
+        // Assert
+        Assert.False(response.IsSuccessStatusCode);
+        var content = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(OidcConstants.TokenResponse.AccessToken, content);
+        Assert.Contains(OidcConstants.TokenErrors.InvalidRequest, content);
+        Assert.Contains($"{SendAccessConstants.TokenRequest.ClientB64HashedPassword} is required", content);
+    }
+
+    [Fact]
+    public async Task SendAccessGrant_EmailAuthTypeWithoutEmails_ReturnsInvalidGrant()
+    {
+        // Arrange
+        var sendId = Guid.NewGuid();
+        var send = new Send
+        {
+            Id = sendId,
+            AuthType = AuthType.Email,
+            Emails = null,
+            Disabled = false,
+            AccessCount = 0,
+            MaxAccessCount = null,
+            ExpirationDate = null,
+            DeletionDate = DateTime.UtcNow.AddDays(1),
+        };
+
+        var client = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                var sendRepository = Substitute.For<ISendRepository>();
+                sendRepository.GetByIdAsync(sendId).Returns(send);
+                services.AddSingleton(sendRepository);
+            });
+        }).CreateClient();
+
+        var requestBody = SendAccessTestHelpers.CreateTokenRequestBody(sendId);
+
+        // Act
+        var response = await client.PostAsync("/connect/token", requestBody);
+
+        // Assert
+        var content = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(OidcConstants.TokenResponse.AccessToken, content);
+        Assert.Contains(OidcConstants.TokenErrors.InvalidGrant, content);
+        Assert.Contains(SendAccessConstants.SendIdGuidValidatorResults.InvalidSendId, content);
+    }
+
+    [Fact]
     public async Task SendAccessGrant_DeletedSend_ReturnsInvalidGrant()
     {
         // Arrange

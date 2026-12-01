@@ -41,21 +41,30 @@ public class SendAuthenticationQuery : ISendAuthenticationQuery
             var s when s.AccessCount >= s.MaxAccessCount.GetValueOrDefault(int.MaxValue) => SEND_INACCESSIBLE,
             var s when s.ExpirationDate.GetValueOrDefault(DateTime.MaxValue) < DateTime.UtcNow => SEND_INACCESSIBLE,
             var s when s.DeletionDate <= DateTime.UtcNow => SEND_INACCESSIBLE,
-            var s when s.AuthType == AuthType.Email && s.Emails is not null => EmailOtp(s.Emails),
-            var s when s.AuthType == AuthType.Password && s.Password is not null => new ResourcePassword(s.Password),
-            _ => NOT_AUTHENTICATED
+            var s when s.AuthType == AuthType.Email => EmailOtpOrInaccessible(s.Emails),
+            var s when s.AuthType == AuthType.Password => PasswordOrInaccessible(s.Password),
+            // Sends saved before the AuthType column existed: derive the method from the stored credentials.
+            var s when s.AuthType is null && !string.IsNullOrWhiteSpace(s.Password) => new ResourcePassword(s.Password),
+            var s when s.AuthType is null && !string.IsNullOrWhiteSpace(s.Emails) => EmailOtpOrInaccessible(s.Emails),
+            var s when s.AuthType is null or AuthType.None => NOT_AUTHENTICATED,
+            _ => SEND_INACCESSIBLE
         };
 
         return method;
     }
 
-    private static EmailOtp EmailOtp(string? emails)
+    private static SendAuthenticationMethod PasswordOrInaccessible(string? password)
+    {
+        return string.IsNullOrWhiteSpace(password) ? SEND_INACCESSIBLE : new ResourcePassword(password);
+    }
+
+    private static SendAuthenticationMethod EmailOtpOrInaccessible(string? emails)
     {
         if (string.IsNullOrWhiteSpace(emails))
         {
-            return new EmailOtp([]);
+            return SEND_INACCESSIBLE;
         }
         var list = emails.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return new EmailOtp(list);
+        return list.Length == 0 ? SEND_INACCESSIBLE : new EmailOtp(list);
     }
 }
