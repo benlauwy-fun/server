@@ -52,7 +52,7 @@ public class
         var (accessClient, userId) = await _accessClientQuery.GetAccessClientAsync(context.User, organizationId);
 
         var secretsAccess =
-            await _secretRepository.AccessToSecretsAsync(resources.Select(s => s.Id), userId, accessClient);
+            await _secretRepository.AccessToSecretsAsync(resources.Select(s => s.Id), organizationId, userId, accessClient);
 
         if (secretsAccess.Count == resources.Count &&
             secretsAccess.All(a => a.Value.Read))
