@@ -5,6 +5,7 @@ using Bit.Core.Auth.Services;
 using Bit.Core.Context;
 using Bit.Core.Entities;
 using Bit.Core.Enums;
+using Bit.Core.Exceptions;
 using Bit.Core.Services;
 using Bit.Test.Common.AutoFixture;
 using Bit.Test.Common.AutoFixture.Attributes;
@@ -22,6 +23,9 @@ public class TwoFactorEmailServiceTests
     private const string SetupPurpose = "SetupCode";
     private const string DeviceIdentifier = "device-identifier";
     private const string Token = "123456";
+    private const int MaxFailedAttempts = 5;
+    private const int MaxIssuances = 5;
+    private static readonly TimeSpan _issuanceWindow = TimeSpan.FromHours(1);
 
     /// <summary>
     /// A login code is issued under the login purpose, bound to the requesting device, and emailed to the user's
@@ -40,7 +44,7 @@ public class TwoFactorEmailServiceTests
 
         EnrollInEmailTwoFactor(user, email);
         sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
-            .GenerateTokenAsync(TokenProviderName, LoginPurpose, UniqueIdentifier(user), DeviceIdentifier)
+            .GenerateTokenWithIssuanceLimitAsync(TokenProviderName, LoginPurpose, UniqueIdentifier(user), MaxIssuances, _issuanceWindow, DeviceIdentifier)
             .Returns(Token);
 
         await sutProvider.Sut.SendTwoFactorLoginEmailAsync(user, DeviceIdentifier);
@@ -68,7 +72,7 @@ public class TwoFactorEmailServiceTests
 
         await sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
             .DidNotReceiveWithAnyArgs()
-            .GenerateTokenAsync(default, default, default, default);
+            .GenerateTokenWithIssuanceLimitAsync(default, default, default, default, default, default);
         await sutProvider.GetDependency<IMailService>()
             .DidNotReceiveWithAnyArgs()
             .SendTwoFactorEmailAsync(default, default, default, default, default, default);
@@ -91,7 +95,7 @@ public class TwoFactorEmailServiceTests
 
         EnrollInEmailTwoFactor(user, email);
         sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
-            .GenerateTokenAsync(TokenProviderName, SetupPurpose, UniqueIdentifier(user), DeviceIdentifier)
+            .GenerateTokenWithIssuanceLimitAsync(TokenProviderName, SetupPurpose, UniqueIdentifier(user), MaxIssuances, _issuanceWindow, DeviceIdentifier)
             .Returns(Token);
 
         await sutProvider.Sut.SendTwoFactorSetupEmailAsync(user, DeviceIdentifier);
@@ -119,7 +123,7 @@ public class TwoFactorEmailServiceTests
 
         await sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
             .DidNotReceiveWithAnyArgs()
-            .GenerateTokenAsync(default, default, default, default);
+            .GenerateTokenWithIssuanceLimitAsync(default, default, default, default, default, default);
         await sutProvider.GetDependency<IMailService>()
             .DidNotReceiveWithAnyArgs()
             .SendTwoFactorEmailAsync(default, default, default, default, default, default);
@@ -149,6 +153,65 @@ public class TwoFactorEmailServiceTests
             .Received(1)
             .SendTwoFactorEmailAsync(email, user.Email, code, IpAddress, deviceType.ToString(),
                 TwoFactorEmailPurpose.NewDeviceVerification);
+    }
+
+    /// <summary>
+    /// Once too many login codes were issued recently, no code is issued or emailed.
+    /// </summary>
+    [Theory, BitAutoData]
+    public async Task SendTwoFactorLoginEmailAsync_IssuanceLimitReached_ThrowsAndSendsNoEmail(
+        SutProvider<TwoFactorEmailService> sutProvider, User user)
+    {
+        EnrollInEmailTwoFactor(user, user.Email.ToLowerInvariant());
+        sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
+            .GenerateTokenWithIssuanceLimitAsync(TokenProviderName, LoginPurpose, UniqueIdentifier(user), MaxIssuances, _issuanceWindow, DeviceIdentifier)
+            .Returns((string)null);
+
+        await Assert.ThrowsAsync<BadRequestException>(
+            () => sutProvider.Sut.SendTwoFactorLoginEmailAsync(user, DeviceIdentifier));
+
+        await sutProvider.GetDependency<IMailService>()
+            .DidNotReceiveWithAnyArgs()
+            .SendTwoFactorEmailAsync(default, default, default, default, default, default);
+    }
+
+    /// <summary>
+    /// Once too many setup codes were issued recently, no code is issued or emailed.
+    /// </summary>
+    [Theory, BitAutoData]
+    public async Task SendTwoFactorSetupEmailAsync_IssuanceLimitReached_ThrowsAndSendsNoEmail(
+        SutProvider<TwoFactorEmailService> sutProvider, User user)
+    {
+        EnrollInEmailTwoFactor(user, user.Email.ToLowerInvariant());
+        sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
+            .GenerateTokenWithIssuanceLimitAsync(TokenProviderName, SetupPurpose, UniqueIdentifier(user), MaxIssuances, _issuanceWindow, DeviceIdentifier)
+            .Returns((string)null);
+
+        await Assert.ThrowsAsync<BadRequestException>(
+            () => sutProvider.Sut.SendTwoFactorSetupEmailAsync(user, DeviceIdentifier));
+
+        await sutProvider.GetDependency<IMailService>()
+            .DidNotReceiveWithAnyArgs()
+            .SendTwoFactorEmailAsync(default, default, default, default, default, default);
+    }
+
+    /// <summary>
+    /// When the store issues no new-device code because of its issuance limit, no email is sent and the caller
+    /// sees no error.
+    /// </summary>
+    [Theory, BitAutoData]
+    public async Task SendNewDeviceVerificationEmailAsync_IssuanceLimitReached_SendsNoEmail(
+        SutProvider<TwoFactorEmailService> sutProvider, User user)
+    {
+        sutProvider.GetDependency<INewDeviceVerificationOtpStore>()
+            .IssueAsync(user, DeviceIdentifier)
+            .Returns((string)null);
+
+        await sutProvider.Sut.SendNewDeviceVerificationEmailAsync(user, DeviceIdentifier);
+
+        await sutProvider.GetDependency<IMailService>()
+            .DidNotReceiveWithAnyArgs()
+            .SendTwoFactorEmailAsync(default, default, default, default, default, default);
     }
 
     [Theory, BitAutoData]
@@ -323,7 +386,7 @@ public class TwoFactorEmailServiceTests
         bool providerResult, SutProvider<TwoFactorEmailService> sutProvider, User user)
     {
         sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
-            .ValidateTokenAsync(Token, TokenProviderName, LoginPurpose, UniqueIdentifier(user), DeviceIdentifier)
+            .ValidateTokenWithFailureLimitAsync(Token, TokenProviderName, LoginPurpose, UniqueIdentifier(user), MaxFailedAttempts, DeviceIdentifier)
             .Returns(providerResult);
 
         Assert.Equal(providerResult, await sutProvider.Sut.VerifyTwoFactorLoginTokenAsync(user, DeviceIdentifier, Token));
@@ -343,7 +406,7 @@ public class TwoFactorEmailServiceTests
 
         await sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
             .DidNotReceiveWithAnyArgs()
-            .ValidateTokenAsync(default, default, default, default, default);
+            .ValidateTokenWithFailureLimitAsync(default, default, default, default, default, default);
     }
 
     /// <summary>
@@ -359,7 +422,7 @@ public class TwoFactorEmailServiceTests
 
         await sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
             .DidNotReceiveWithAnyArgs()
-            .ValidateTokenAsync(default, default, default, default, default);
+            .ValidateTokenWithFailureLimitAsync(default, default, default, default, default, default);
     }
 
     [Theory, BitAutoData]
@@ -380,7 +443,7 @@ public class TwoFactorEmailServiceTests
         bool providerResult, SutProvider<TwoFactorEmailService> sutProvider, User user)
     {
         sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
-            .ValidateTokenAsync(Token, TokenProviderName, SetupPurpose, UniqueIdentifier(user), DeviceIdentifier)
+            .ValidateTokenWithFailureLimitAsync(Token, TokenProviderName, SetupPurpose, UniqueIdentifier(user), MaxFailedAttempts, DeviceIdentifier)
             .Returns(providerResult);
 
         Assert.Equal(providerResult,
@@ -401,7 +464,7 @@ public class TwoFactorEmailServiceTests
 
         await sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
             .DidNotReceiveWithAnyArgs()
-            .ValidateTokenAsync(default, default, default, default, default);
+            .ValidateTokenWithFailureLimitAsync(default, default, default, default, default, default);
     }
 
     /// <summary>
@@ -417,7 +480,7 @@ public class TwoFactorEmailServiceTests
 
         await sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
             .DidNotReceiveWithAnyArgs()
-            .ValidateTokenAsync(default, default, default, default, default);
+            .ValidateTokenWithFailureLimitAsync(default, default, default, default, default, default);
     }
 
     [Theory, BitAutoData]
@@ -445,6 +508,6 @@ public class TwoFactorEmailServiceTests
     {
         await sutProvider.GetDependency<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>()
             .DidNotReceiveWithAnyArgs()
-            .GenerateTokenAsync(default, default, default, default);
+            .GenerateTokenWithIssuanceLimitAsync(default, default, default, default, default, default);
     }
 }

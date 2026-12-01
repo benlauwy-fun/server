@@ -51,6 +51,7 @@ public class SendAccessGrantEmailOtpTests(IdentityApplicationFactory _factory) :
         var sendId = Guid.NewGuid();
         var email = "test@example.com";
         var generatedToken = "123456";
+        var mailService = Substitute.For<IMailService>();
 
         var client = _factory.WithWebHostBuilder(builder =>
         {
@@ -63,12 +64,10 @@ public class SendAccessGrantEmailOtpTests(IdentityApplicationFactory _factory) :
 
                 // Mock OTP token provider
                 var otpProvider = Substitute.For<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>();
-                otpProvider.GenerateTokenAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>())
+                otpProvider.GenerateTokenWithIssuanceLimitAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<string>())
                     .Returns(generatedToken);
                 services.AddSingleton(otpProvider);
 
-                // Mock mail service
-                var mailService = Substitute.For<IMailService>();
                 services.AddSingleton(mailService);
             });
         }).CreateClient();
@@ -83,6 +82,7 @@ public class SendAccessGrantEmailOtpTests(IdentityApplicationFactory _factory) :
         var content = await response.Content.ReadAsStringAsync();
         Assert.Contains(OidcConstants.TokenErrors.InvalidRequest, content);
         Assert.Contains("email and otp are required", content);
+        await mailService.Received(1).SendSendEmailOtpEmailAsync(email, generatedToken, Arg.Any<string>());
     }
 
     [Fact]
@@ -104,7 +104,7 @@ public class SendAccessGrantEmailOtpTests(IdentityApplicationFactory _factory) :
 
                 // Mock OTP token provider to validate successfully
                 var otpProvider = Substitute.For<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>();
-                otpProvider.ValidateTokenAsync(otp, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>())
+                otpProvider.ValidateTokenWithFailureLimitAsync(otp, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<string>())
                     .Returns(true);
                 services.AddSingleton(otpProvider);
 
@@ -144,7 +144,7 @@ public class SendAccessGrantEmailOtpTests(IdentityApplicationFactory _factory) :
 
                 // Mock OTP token provider to validate as false
                 var otpProvider = Substitute.For<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>();
-                otpProvider.ValidateTokenAsync(invalidOtp, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>())
+                otpProvider.ValidateTokenWithFailureLimitAsync(invalidOtp, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<string>())
                     .Returns(false);
                 services.AddSingleton(otpProvider);
 
@@ -182,7 +182,7 @@ public class SendAccessGrantEmailOtpTests(IdentityApplicationFactory _factory) :
 
                 // Mock OTP token provider to fail generation
                 var otpProvider = Substitute.For<IOtpTokenProvider<DefaultOtpTokenProviderOptions>>();
-                otpProvider.GenerateTokenAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>())
+                otpProvider.GenerateTokenWithIssuanceLimitAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<string>())
                     .Returns((string)null);
                 services.AddSingleton(otpProvider);
 

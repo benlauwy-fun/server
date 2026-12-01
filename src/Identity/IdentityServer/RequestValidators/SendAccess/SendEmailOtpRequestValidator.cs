@@ -19,6 +19,9 @@ public class SendEmailOtpRequestValidator(
     IOtpTokenProvider<DefaultOtpTokenProviderOptions> otpTokenProvider,
     IMailService mailService) : ISendAuthenticationMethodValidator<EmailOtp>
 {
+    private const int MaxFailedAttempts = 5;
+    private const int MaxIssuances = 5;
+    private static readonly TimeSpan _issuanceWindow = TimeSpan.FromHours(1);
 
     /// <summary>
     /// static object that contains the error messages for the SendEmailOtpRequestValidator.
@@ -58,15 +61,17 @@ public class SendEmailOtpRequestValidator(
         if (string.IsNullOrEmpty(requestOtp))
         {
             // Since the request doesn't have an OTP, generate one
-            var token = await otpTokenProvider.GenerateTokenAsync(
+            var token = await otpTokenProvider.GenerateTokenWithIssuanceLimitAsync(
                                     SendAccessConstants.OtpToken.TokenProviderName,
                                     SendAccessConstants.OtpToken.Purpose,
-                                    uniqueIdentifierForTokenCache);
+                                    uniqueIdentifierForTokenCache,
+                                    MaxIssuances,
+                                    _issuanceWindow);
 
-            // Verify that the OTP is generated
+            // Not generated when the issuance limit is reached; the response stays the same to avoid enumeration.
             if (string.IsNullOrEmpty(token))
             {
-                logger.LogError("Failed to generate OTP for SendAccess");
+                logger.LogWarning("Did not generate OTP for SendAccess: issuance limit reached or generation failed");
                 return BuildErrorResult();
             }
 
@@ -79,11 +84,12 @@ public class SendEmailOtpRequestValidator(
         }
 
         // validate request otp
-        var otpResult = await otpTokenProvider.ValidateTokenAsync(
+        var otpResult = await otpTokenProvider.ValidateTokenWithFailureLimitAsync(
                                 requestOtp,
                                 SendAccessConstants.OtpToken.TokenProviderName,
                                 SendAccessConstants.OtpToken.Purpose,
-                                uniqueIdentifierForTokenCache);
+                                uniqueIdentifierForTokenCache,
+                                MaxFailedAttempts);
 
         // If OTP is invalid return error result
         if (!otpResult)
