@@ -464,6 +464,8 @@ public class OrganizationConnectionsControllerTests
         // The user can update a Scim connection but not a Cloud Billing Sync connection
         sutProvider.GetDependency<ICurrentContext>().ManageScim(organizationId).Returns(true);
         sutProvider.GetDependency<ICurrentContext>().OrganizationOwner(organizationId).Returns(false);
+        sutProvider.GetDependency<IOrganizationAbilityCacheService>().GetOrganizationAbilityAsync(organizationId)
+            .Returns(new OrganizationAbility { AllowAdminAccessToAllCollectionItems = true });
 
         var exception = await Assert.ThrowsAsync<BadRequestException>(
             () => sutProvider.Sut.UpdateConnection(connectionId, request));
