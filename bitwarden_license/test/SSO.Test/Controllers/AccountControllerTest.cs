@@ -362,11 +362,12 @@ public class AccountControllerTest
             new Claim(Saml2ClaimTypes.GivenName, "victim@example.com"));
 
         // Act
-        await Record.ExceptionAsync(() => sutProvider.Sut.ExternalCallback());
+        var ex = await Assert.ThrowsAsync<Exception>(() => sutProvider.Sut.ExternalCallback());
 
         // Assert
-        await sutProvider.GetDependency<IUserRepository>().DidNotReceive()
-            .GetByEmailAsync("victim@example.com");
+        Assert.Equal("CannotFindEmailClaim", ex.Message);
+        await sutProvider.GetDependency<IUserRepository>().DidNotReceiveWithAnyArgs()
+            .GetByEmailAsync(default!);
     }
 
     [Theory, BitAutoData]
