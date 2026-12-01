@@ -57,6 +57,33 @@ public class ServiceCollectionExtensionsTests
         }
     }
 
+    [Fact]
+    public void GetSamlDecryptionCertificate_UnmatchedThumbprint_Throws()
+    {
+        var globalSettings = new GlobalSettings();
+        globalSettings.Sso.SamlDecryptionCertificateThumbprint = new string('0', 40);
+
+        Assert.Throws<InvalidOperationException>(
+            () => ServiceCollectionExtensions.GetSamlDecryptionCertificate(globalSettings, null));
+    }
+
+    [Fact]
+    public void GetSamlDecryptionCertificate_NoPrivateKey_Throws()
+    {
+        using var decryptionCertificate = CreateCertificate(RSA.Create(2048), "CN=Decryption");
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.cer");
+        File.WriteAllBytes(path, decryptionCertificate.Export(X509ContentType.Cert));
+        try
+        {
+            Assert.Throws<InvalidOperationException>(
+                () => ServiceCollectionExtensions.GetSamlDecryptionCertificate(BuildGlobalSettings(path), null));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private static GlobalSettings BuildGlobalSettings(string path)
     {
         var globalSettings = new GlobalSettings();

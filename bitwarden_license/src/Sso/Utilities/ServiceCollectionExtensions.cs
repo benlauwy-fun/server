@@ -55,8 +55,8 @@ public static class ServiceCollectionExtensions
 
     /// <summary>
     /// Loads the SAML 2.0 decryption certificate from <c>globalSettings:sso</c>, or returns null when none is set.
-    /// Throws when it shares a key with the token-signing certificate, because a decryption oracle on that key
-    /// could forge token signatures.
+    /// Throws when a configured certificate cannot be loaded or has no private key, and when it shares a key
+    /// with the token-signing certificate, because a decryption oracle on that key could forge token signatures.
     /// </summary>
     public static X509Certificate2 GetSamlDecryptionCertificate(GlobalSettings globalSettings,
         X509Certificate2 spSigningCertificate)
@@ -71,8 +71,22 @@ public static class ServiceCollectionExtensions
         {
             certificate = CoreHelpers.GetCertificate(globalSettings.Sso.SamlDecryptionCertificateThumbprint);
         }
+        else
+        {
+            return null;
+        }
 
-        if (certificate != null && spSigningCertificate != null &&
+        if (certificate == null)
+        {
+            throw new InvalidOperationException("The SAML decryption certificate was not found.");
+        }
+
+        if (!certificate.HasPrivateKey)
+        {
+            throw new InvalidOperationException("The SAML decryption certificate has no private key.");
+        }
+
+        if (spSigningCertificate != null &&
             certificate.PublicKey.EncodedKeyValue.RawData.AsSpan()
                 .SequenceEqual(spSigningCertificate.PublicKey.EncodedKeyValue.RawData))
         {
