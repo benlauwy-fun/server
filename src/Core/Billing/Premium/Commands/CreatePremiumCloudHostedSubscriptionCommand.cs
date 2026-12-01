@@ -135,33 +135,15 @@ public class CreatePremiumCloudHostedSubscriptionCommand(
 
         var subscription = await CreateSubscriptionAsync(user.Id, customer, premiumPlan, subscriptionPurchase.AdditionalStorageGb > 0 ? subscriptionPurchase.AdditionalStorageGb : null, validatedCoupons, subscriptionPurchase.FromMarketing);
 
-        subscriptionPurchase.PaymentMethod.Switch(
-            tokenized =>
-            {
-                // ReSharper disable once SwitchStatementHandlesSomeKnownEnumValuesWithDefault
-                switch (tokenized)
-                {
-                    case { Type: TokenizablePaymentMethodType.PayPal }
-                        when subscription.Status == SubscriptionStatus.Incomplete:
-                    case { Type: not TokenizablePaymentMethodType.PayPal }
-                        when subscription.Status is SubscriptionStatus.Active or SubscriptionStatus.Incomplete:
-                        {
-                            user.Premium = true;
-                            user.PremiumExpirationDate = subscription.GetCurrentPeriodEnd();
-                            break;
-                        }
-                }
-            },
-            _ =>
-            {
-                if (subscription.Status != SubscriptionStatus.Active)
-                {
-                    return;
-                }
-
-                user.Premium = true;
-                user.PremiumExpirationDate = subscription.GetCurrentPeriodEnd();
-            });
+        /*
+         * Premium is only granted once the first invoice has been paid. An incomplete subscription (failed card charge,
+         * pending 3-D Secure or unpaid PayPal invoice) is enabled later by the subscription webhook when it becomes active.
+         */
+        if (subscription.Status == SubscriptionStatus.Active)
+        {
+            user.Premium = true;
+            user.PremiumExpirationDate = subscription.GetCurrentPeriodEnd();
+        }
 
         user.Gateway = GatewayType.Stripe;
         user.GatewayCustomerId = customer.Id;
@@ -382,7 +364,7 @@ public class CreatePremiumCloudHostedSubscriptionCommand(
 
         await braintreeService.PayInvoice(new UserId(userId), invoice);
 
-        return subscription;
+        return await stripeAdapter.GetSubscriptionAsync(subscription.Id);
     }
 
     private async Task<bool> HasTerminalSubscriptionAsync(User user)

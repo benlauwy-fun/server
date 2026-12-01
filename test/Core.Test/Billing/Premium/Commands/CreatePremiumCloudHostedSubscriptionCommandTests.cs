@@ -296,11 +296,13 @@ public class CreatePremiumCloudHostedSubscriptionCommandTests
         mockSubscription.LatestInvoiceId = "in_123";
 
         var mockInvoice = Substitute.For<Invoice>();
+        var paidSubscription = CreateMockActiveSubscription();
 
         _stripeAdapter.CreateCustomerAsync(Arg.Any<CustomerCreateOptions>()).Returns(mockCustomer);
         _stripeAdapter.UpdateCustomerAsync(Arg.Any<string>(), Arg.Any<CustomerUpdateOptions>()).Returns(mockCustomer);
         _stripeAdapter.CreateSubscriptionAsync(Arg.Any<SubscriptionCreateOptions>()).Returns(mockSubscription);
         _stripeAdapter.UpdateInvoiceAsync(Arg.Any<string>(), Arg.Any<InvoiceUpdateOptions>()).Returns(mockInvoice);
+        _stripeAdapter.GetSubscriptionAsync("sub_123").Returns(paidSubscription);
         _subscriberService.GetCustomerOrThrow(Arg.Any<User>(), Arg.Any<CustomerGetOptions>()).Returns(mockCustomer);
         _subscriberService.CreateBraintreeCustomer(Arg.Any<User>(), Arg.Any<string>()).Returns("bt_customer_123");
 
@@ -318,6 +320,8 @@ public class CreatePremiumCloudHostedSubscriptionCommandTests
                 opts.Expand != null &&
                 opts.Expand.Contains("customer")));
         await _braintreeService.Received(1).PayInvoice(Arg.Any<SubscriberId>(), mockInvoice);
+        await _stripeAdapter.Received(1).GetSubscriptionAsync("sub_123");
+        Assert.True(user.Premium);
         await _userService.Received(1).SaveUserAsync(user);
         await _pushNotificationService.Received(1).PushAsync(Arg.Is<PushNotification<UserPushNotification>>(n => n.Type == PushType.SyncVault && n.TargetId == user.Id));
     }
@@ -522,7 +526,7 @@ public class CreatePremiumCloudHostedSubscriptionCommandTests
     }
 
     [Theory, BitAutoData]
-    public async Task Run_PayPalWithIncompleteSubscription_SetsPremiumTrue(
+    public async Task Run_PayPalInvoicePaid_SetsPremiumTrue(
         User user,
         TokenizedPaymentMethod paymentMethod,
         BillingAddress billingAddress)
@@ -561,11 +565,13 @@ public class CreatePremiumCloudHostedSubscriptionCommandTests
         };
 
         var mockInvoice = Substitute.For<Invoice>();
+        var paidSubscription = CreateMockActiveSubscription();
 
         _stripeAdapter.CreateCustomerAsync(Arg.Any<CustomerCreateOptions>()).Returns(mockCustomer);
         _stripeAdapter.UpdateCustomerAsync(Arg.Any<string>(), Arg.Any<CustomerUpdateOptions>()).Returns(mockCustomer);
         _stripeAdapter.CreateSubscriptionAsync(Arg.Any<SubscriptionCreateOptions>()).Returns(mockSubscription);
         _stripeAdapter.UpdateInvoiceAsync(Arg.Any<string>(), Arg.Any<InvoiceUpdateOptions>()).Returns(mockInvoice);
+        _stripeAdapter.GetSubscriptionAsync("sub_123").Returns(paidSubscription);
         _subscriberService.CreateBraintreeCustomer(Arg.Any<User>(), Arg.Any<string>()).Returns("bt_customer_123");
 
         var subscriptionPurchase = new PremiumSubscriptionPurchase
@@ -582,7 +588,7 @@ public class CreatePremiumCloudHostedSubscriptionCommandTests
         // Assert
         Assert.True(result.IsT0);
         Assert.True(user.Premium);
-        Assert.Equal(mockSubscription.GetCurrentPeriodEnd(), user.PremiumExpirationDate);
+        Assert.Equal(paidSubscription.GetCurrentPeriodEnd(), user.PremiumExpirationDate);
         await _stripeAdapter.Received(1).UpdateInvoiceAsync(mockSubscription.LatestInvoiceId,
             Arg.Is<InvoiceUpdateOptions>(opts =>
                 opts.AutoAdvance == false &&
@@ -651,7 +657,46 @@ public class CreatePremiumCloudHostedSubscriptionCommandTests
     }
 
     [Theory, BitAutoData]
-    public async Task Run_SubscriptionStatusDoesNotMatchPatterns_DoesNotSetPremium(
+    public async Task Run_CardWithIncompleteSubscription_DoesNotSetPremium(
+        User user,
+        TokenizedPaymentMethod paymentMethod,
+        BillingAddress billingAddress)
+    {
+        // Arrange
+        user.Premium = false;
+        user.GatewayCustomerId = null;
+        user.Email = "test@example.com";
+        user.PremiumExpirationDate = null;
+        paymentMethod.Type = TokenizablePaymentMethodType.Card;
+        paymentMethod.Token = "card_token_123";
+        billingAddress.Country = "US";
+        billingAddress.PostalCode = "12345";
+
+        var mockCustomer = CreateMockCustomer();
+
+        // The first charge was declined or needs 3-D Secure, so Stripe returns an incomplete subscription
+        var mockSubscription = CreateMockActiveSubscription();
+        mockSubscription.Status = "incomplete";
+
+        _stripeAdapter.CreateCustomerAsync(Arg.Any<CustomerCreateOptions>()).Returns(mockCustomer);
+        _stripeAdapter.CreateSubscriptionAsync(Arg.Any<SubscriptionCreateOptions>()).Returns(mockSubscription);
+
+        var subscriptionPurchase = CreateSubscriptionPurchase(paymentMethod, billingAddress, additionalStorageGb: 99);
+
+        // Act
+        var result = await _command.Run(user, subscriptionPurchase);
+
+        // Assert
+        Assert.True(result.IsT0);
+        Assert.False(user.Premium);
+        Assert.Null(user.PremiumExpirationDate);
+        Assert.Equal("sub_123", user.GatewaySubscriptionId);
+        await _userService.Received(1).SaveUserAsync(user);
+        await _braintreeService.DidNotReceiveWithAnyArgs().PayInvoice(default!, default!);
+    }
+
+    [Theory, BitAutoData]
+    public async Task Run_PayPalInvoiceNotPaid_DoesNotSetPremium(
         User user,
         TokenizedPaymentMethod paymentMethod,
         BillingAddress billingAddress)
@@ -676,7 +721,7 @@ public class CreatePremiumCloudHostedSubscriptionCommandTests
 
         var mockSubscription = Substitute.For<StripeSubscription>();
         mockSubscription.Id = "sub_123";
-        mockSubscription.Status = "active"; // PayPal + active doesn't match pattern
+        mockSubscription.Status = "incomplete";
         mockSubscription.LatestInvoiceId = "in_123";
         mockSubscription.Items = new StripeList<SubscriptionItem>
         {
@@ -695,6 +740,8 @@ public class CreatePremiumCloudHostedSubscriptionCommandTests
         _stripeAdapter.UpdateCustomerAsync(Arg.Any<string>(), Arg.Any<CustomerUpdateOptions>()).Returns(mockCustomer);
         _stripeAdapter.CreateSubscriptionAsync(Arg.Any<SubscriptionCreateOptions>()).Returns(mockSubscription);
         _stripeAdapter.UpdateInvoiceAsync(Arg.Any<string>(), Arg.Any<InvoiceUpdateOptions>()).Returns(mockInvoice);
+        // The Braintree sale failed, so the invoice is still open and the subscription is still incomplete
+        _stripeAdapter.GetSubscriptionAsync("sub_123").Returns(mockSubscription);
         _subscriberService.CreateBraintreeCustomer(Arg.Any<User>(), Arg.Any<string>()).Returns("bt_customer_123");
 
         var subscriptionPurchase = new PremiumSubscriptionPurchase
@@ -718,6 +765,8 @@ public class CreatePremiumCloudHostedSubscriptionCommandTests
                 opts.Expand != null &&
                 opts.Expand.Contains("customer")));
         await _braintreeService.Received(1).PayInvoice(Arg.Any<SubscriberId>(), mockInvoice);
+        await _stripeAdapter.Received(1).GetSubscriptionAsync("sub_123");
+        await _userService.Received(1).SaveUserAsync(user);
     }
 
     [Theory, BitAutoData]
