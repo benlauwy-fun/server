@@ -22,6 +22,7 @@ public class SubscriptionDeletedHandler : ISubscriptionDeletedHandler
     private readonly IStripeEventUtilityService _stripeEventUtilityService;
     private readonly IOrganizationDisableCommand _organizationDisableCommand;
     private readonly IProviderRepository _providerRepository;
+    private readonly IProviderOrganizationRepository _providerOrganizationRepository;
     private readonly IProviderService _providerService;
     private readonly ISchedulerFactory _schedulerFactory;
     private readonly IPushNotificationAdapter _pushNotificationAdapter;
@@ -35,6 +36,7 @@ public class SubscriptionDeletedHandler : ISubscriptionDeletedHandler
         IStripeEventUtilityService stripeEventUtilityService,
         IOrganizationDisableCommand organizationDisableCommand,
         IProviderRepository providerRepository,
+        IProviderOrganizationRepository providerOrganizationRepository,
         IProviderService providerService,
         ISchedulerFactory schedulerFactory,
         IPushNotificationAdapter pushNotificationAdapter,
@@ -47,6 +49,7 @@ public class SubscriptionDeletedHandler : ISubscriptionDeletedHandler
         _stripeEventUtilityService = stripeEventUtilityService;
         _organizationDisableCommand = organizationDisableCommand;
         _providerRepository = providerRepository;
+        _providerOrganizationRepository = providerOrganizationRepository;
         _providerService = providerService;
         _schedulerFactory = schedulerFactory;
         _pushNotificationAdapter = pushNotificationAdapter;
@@ -64,9 +67,6 @@ public class SubscriptionDeletedHandler : ISubscriptionDeletedHandler
         var (organizationId, userId, providerId) = _stripeEventUtilityService.GetIdsFromMetadata(subscription.Metadata);
         var subCanceled = subscription.Status == StripeSubscriptionStatus.Canceled;
 
-        const string providerMigrationCancellationComment = "Cancelled as part of provider migration to Consolidated Billing";
-        const string addedToProviderCancellationComment = "Organization was added to Provider";
-
         if (!subCanceled)
         {
             return;
@@ -82,9 +82,7 @@ public class SubscriptionDeletedHandler : ISubscriptionDeletedHandler
 
         if (organizationId.HasValue)
         {
-            if (!string.IsNullOrEmpty(subscription.CancellationDetails?.Comment) &&
-                (subscription.CancellationDetails.Comment == providerMigrationCancellationComment ||
-                 subscription.CancellationDetails.Comment.Contains(addedToProviderCancellationComment)))
+            if (await WasCancelledForAddToProviderAsync(subscription, organizationId.Value))
             {
                 return;
             }
@@ -111,6 +109,25 @@ public class SubscriptionDeletedHandler : ISubscriptionDeletedHandler
                 await _pushNotificationAdapter.NotifyPremiumStatusChangedAsync(user!);
             }
         }
+    }
+
+    /// <summary>
+    /// True only when server code stamped the subscription as cancelled for an add-to-provider
+    /// and the organization is linked to that same provider. The cancellation comment is not
+    /// trusted because subscribers can write it through the cancellation survey.
+    /// </summary>
+    private async Task<bool> WasCancelledForAddToProviderAsync(Subscription subscription, Guid organizationId)
+    {
+        if (subscription.Metadata == null ||
+            !subscription.Metadata.TryGetValue(MetadataKeys.AddedToProviderId, out var value) ||
+            !Guid.TryParse(value, out var providerId))
+        {
+            return false;
+        }
+
+        var providerOrganization = await _providerOrganizationRepository.GetByOrganizationId(organizationId);
+
+        return providerOrganization?.ProviderId == providerId;
     }
 
     private static bool CameFromUnpaidLifecycle(Subscription subscription) =>

@@ -80,7 +80,14 @@ public class ProviderBillingService(
             organization.Id);
 
         await stripeAdapter.UpdateSubscriptionAsync(organization.GatewaySubscriptionId,
-            new SubscriptionUpdateOptions { CancelAtPeriodEnd = false });
+            new SubscriptionUpdateOptions
+            {
+                CancelAtPeriodEnd = false,
+                Metadata = new Dictionary<string, string>
+                {
+                    [StripeConstants.MetadataKeys.AddedToProviderId] = provider.Id.ToString()
+                }
+            });
 
         var subscription =
             await stripeAdapter.CancelSubscriptionAsync(organization.GatewaySubscriptionId,

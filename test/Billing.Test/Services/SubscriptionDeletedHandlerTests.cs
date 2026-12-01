@@ -15,6 +15,7 @@ using Bit.Core.Services;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
+using NSubstitute.ReturnsExtensions;
 using Quartz;
 using Stripe;
 using Xunit;
@@ -31,6 +32,7 @@ public class SubscriptionDeletedHandlerTests
     private readonly IStripeEventUtilityService _stripeEventUtilityService;
     private readonly IOrganizationDisableCommand _organizationDisableCommand;
     private readonly IProviderRepository _providerRepository;
+    private readonly IProviderOrganizationRepository _providerOrganizationRepository;
     private readonly IProviderService _providerService;
     private readonly ISchedulerFactory _schedulerFactory;
     private readonly IPushNotificationAdapter _pushNotificationAdapter;
@@ -46,6 +48,7 @@ public class SubscriptionDeletedHandlerTests
         _stripeEventUtilityService = Substitute.For<IStripeEventUtilityService>();
         _organizationDisableCommand = Substitute.For<IOrganizationDisableCommand>();
         _providerRepository = Substitute.For<IProviderRepository>();
+        _providerOrganizationRepository = Substitute.For<IProviderOrganizationRepository>();
         _providerService = Substitute.For<IProviderService>();
         _schedulerFactory = Substitute.For<ISchedulerFactory>();
         _pushNotificationAdapter = Substitute.For<IPushNotificationAdapter>();
@@ -59,6 +62,7 @@ public class SubscriptionDeletedHandlerTests
             _stripeEventUtilityService,
             _organizationDisableCommand,
             _providerRepository,
+            _providerOrganizationRepository,
             _providerService,
             _schedulerFactory,
             _pushNotificationAdapter,
@@ -164,39 +168,29 @@ public class SubscriptionDeletedHandlerTests
         await _pushNotificationAdapter.Received(1).NotifyPremiumStatusChangedAsync(user);
     }
 
-    [Fact]
-    public async Task HandleAsync_ProviderMigrationCancellation_DoesNotDisableOrganization()
+    [Theory]
+    [InlineData("Organization was added to Provider")]
+    [InlineData("Organization was added to Provider with ID 00000000-0000-0000-0000-000000000000")]
+    [InlineData("Cancelled as part of provider migration to Consolidated Billing")]
+    public async Task HandleAsync_ProviderCancellationCommentWithoutProvider_DisablesOrganization(string comment)
     {
         // Arrange
         var stripeEvent = new Event();
         var organizationId = Guid.NewGuid();
-        var subscription = new Subscription
-        {
-            Status = StripeSubscriptionStatus.Canceled,
-            Items = new StripeList<SubscriptionItem>
-            {
-                Data =
-                [
-                    new SubscriptionItem { CurrentPeriodEnd = DateTime.UtcNow.AddDays(30) }
-                ]
-            },
-            Metadata = new Dictionary<string, string> { { "organizationId", organizationId.ToString() } },
-            CancellationDetails = new SubscriptionCancellationDetails
-            {
-                Comment = "Cancelled as part of provider migration to Consolidated Billing"
-            }
-        };
+        var subscription = CreateCanceledOrganizationSubscription(organizationId);
+        subscription.CancellationDetails = new SubscriptionCancellationDetails { Comment = comment };
 
         _stripeEventService.GetSubscription(stripeEvent, true).Returns(subscription);
         _stripeEventUtilityService.GetIdsFromMetadata(subscription.Metadata)
             .Returns(Tuple.Create<Guid?, Guid?, Guid?>(organizationId, null, null));
+        _providerOrganizationRepository.GetByOrganizationId(organizationId).ReturnsNull();
 
         // Act
         await _sut.HandleAsync(stripeEvent);
 
         // Assert
-        await _organizationDisableCommand.DidNotReceiveWithAnyArgs()
-            .DisableAsync(default, default);
+        await _organizationDisableCommand.Received(1)
+            .DisableAsync(organizationId, subscription.GetCurrentPeriodEnd());
     }
 
     [Fact]
@@ -205,26 +199,15 @@ public class SubscriptionDeletedHandlerTests
         // Arrange
         var stripeEvent = new Event();
         var organizationId = Guid.NewGuid();
-        var subscription = new Subscription
-        {
-            Status = StripeSubscriptionStatus.Canceled,
-            Items = new StripeList<SubscriptionItem>
-            {
-                Data =
-                [
-                    new SubscriptionItem { CurrentPeriodEnd = DateTime.UtcNow.AddDays(30) }
-                ]
-            },
-            Metadata = new Dictionary<string, string> { { "organizationId", organizationId.ToString() } },
-            CancellationDetails = new SubscriptionCancellationDetails
-            {
-                Comment = "Organization was added to Provider"
-            }
-        };
+        var providerId = Guid.NewGuid();
+        var subscription = CreateCanceledOrganizationSubscription(organizationId);
+        subscription.Metadata[MetadataKeys.AddedToProviderId] = providerId.ToString();
 
         _stripeEventService.GetSubscription(stripeEvent, true).Returns(subscription);
         _stripeEventUtilityService.GetIdsFromMetadata(subscription.Metadata)
             .Returns(Tuple.Create<Guid?, Guid?, Guid?>(organizationId, null, null));
+        _providerOrganizationRepository.GetByOrganizationId(organizationId)
+            .Returns(new ProviderOrganization { ProviderId = providerId, OrganizationId = organizationId });
 
         // Act
         await _sut.HandleAsync(stripeEvent);
@@ -233,6 +216,90 @@ public class SubscriptionDeletedHandlerTests
         await _organizationDisableCommand.DidNotReceiveWithAnyArgs()
             .DisableAsync(default, default);
     }
+
+    [Fact]
+    public async Task HandleAsync_AddedToProviderMetadata_OrganizationNotInProvider_DisablesOrganization()
+    {
+        // Arrange
+        var stripeEvent = new Event();
+        var organizationId = Guid.NewGuid();
+        var subscription = CreateCanceledOrganizationSubscription(organizationId);
+        subscription.Metadata[MetadataKeys.AddedToProviderId] = Guid.NewGuid().ToString();
+
+        _stripeEventService.GetSubscription(stripeEvent, true).Returns(subscription);
+        _stripeEventUtilityService.GetIdsFromMetadata(subscription.Metadata)
+            .Returns(Tuple.Create<Guid?, Guid?, Guid?>(organizationId, null, null));
+        _providerOrganizationRepository.GetByOrganizationId(organizationId).ReturnsNull();
+
+        // Act
+        await _sut.HandleAsync(stripeEvent);
+
+        // Assert
+        await _organizationDisableCommand.Received(1)
+            .DisableAsync(organizationId, subscription.GetCurrentPeriodEnd());
+    }
+
+    [Fact]
+    public async Task HandleAsync_AddedToProviderMetadata_OrganizationInDifferentProvider_DisablesOrganization()
+    {
+        // Arrange
+        var stripeEvent = new Event();
+        var organizationId = Guid.NewGuid();
+        var subscription = CreateCanceledOrganizationSubscription(organizationId);
+        subscription.Metadata[MetadataKeys.AddedToProviderId] = Guid.NewGuid().ToString();
+
+        _stripeEventService.GetSubscription(stripeEvent, true).Returns(subscription);
+        _stripeEventUtilityService.GetIdsFromMetadata(subscription.Metadata)
+            .Returns(Tuple.Create<Guid?, Guid?, Guid?>(organizationId, null, null));
+        _providerOrganizationRepository.GetByOrganizationId(organizationId)
+            .Returns(new ProviderOrganization { ProviderId = Guid.NewGuid(), OrganizationId = organizationId });
+
+        // Act
+        await _sut.HandleAsync(stripeEvent);
+
+        // Assert
+        await _organizationDisableCommand.Received(1)
+            .DisableAsync(organizationId, subscription.GetCurrentPeriodEnd());
+    }
+
+    [Fact]
+    public async Task HandleAsync_OrganizationInProviderWithoutMetadata_DisablesOrganization()
+    {
+        // Arrange
+        var stripeEvent = new Event();
+        var organizationId = Guid.NewGuid();
+        var subscription = CreateCanceledOrganizationSubscription(organizationId);
+        subscription.CancellationDetails = new SubscriptionCancellationDetails
+        {
+            Comment = "Organization was added to Provider"
+        };
+
+        _stripeEventService.GetSubscription(stripeEvent, true).Returns(subscription);
+        _stripeEventUtilityService.GetIdsFromMetadata(subscription.Metadata)
+            .Returns(Tuple.Create<Guid?, Guid?, Guid?>(organizationId, null, null));
+        _providerOrganizationRepository.GetByOrganizationId(organizationId)
+            .Returns(new ProviderOrganization { ProviderId = Guid.NewGuid(), OrganizationId = organizationId });
+
+        // Act
+        await _sut.HandleAsync(stripeEvent);
+
+        // Assert
+        await _organizationDisableCommand.Received(1)
+            .DisableAsync(organizationId, subscription.GetCurrentPeriodEnd());
+    }
+
+    private static Subscription CreateCanceledOrganizationSubscription(Guid organizationId) => new()
+    {
+        Status = StripeSubscriptionStatus.Canceled,
+        Items = new StripeList<SubscriptionItem>
+        {
+            Data =
+            [
+                new SubscriptionItem { CurrentPeriodEnd = DateTime.UtcNow.AddDays(30) }
+            ]
+        },
+        Metadata = new Dictionary<string, string> { { "organizationId", organizationId.ToString() } }
+    };
 
     [Fact]
     public async Task HandleAsync_ProviderSubscriptionCanceled_DisablesProviderAndQueuesJob()
