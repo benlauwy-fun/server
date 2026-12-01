@@ -4,9 +4,11 @@ using Bit.Core.AdminConsole.Entities;
 using Bit.Core.AdminConsole.OrganizationFeatures.Groups.Interfaces;
 using Bit.Core.AdminConsole.Repositories;
 using Bit.Core.AdminConsole.Services;
+using Bit.Core.Entities;
 using Bit.Core.Enums;
 using Bit.Core.Exceptions;
 using Bit.Core.Repositories;
+using Bit.Core.Services;
 using Bit.Scim.Groups;
 using Bit.Scim.Models;
 using Bit.Scim.Utilities;
@@ -899,6 +901,147 @@ public class PatchGroupCommandTests
         await sutProvider.GetDependency<IGroupRepository>().DidNotReceiveWithAnyArgs().GetManyUserIdsByIdAsync(default);
         await sutProvider.GetDependency<IUpdateGroupCommand>().DidNotReceiveWithAnyArgs().UpdateGroupAsync(default, default);
         await sutProvider.GetDependency<IGroupService>().DidNotReceiveWithAnyArgs().DeleteUserAsync(default, default);
+    }
+
+    [Theory]
+    [BitAutoData]
+    public async Task PatchGroup_AddSingleMember_LogsUpdatedGroupsEvent(
+        Organization organization, Group group, ICollection<Guid> existingMembers, OrganizationUser orgUser)
+    {
+        var sutProvider = SetupSutProvider();
+        group.OrganizationId = organization.Id;
+        orgUser.OrganizationId = organization.Id;
+
+        sutProvider.GetDependency<IGroupRepository>()
+            .GetManyUserIdsByIdAsync(group.Id, true)
+            .Returns(existingMembers);
+        sutProvider.GetDependency<IOrganizationUserRepository>()
+            .GetManyAsync(Arg.Is<IEnumerable<Guid>>(ids => ids.Single() == orgUser.Id))
+            .Returns([orgUser]);
+
+        var scimPatchModel = new ScimPatchModel
+        {
+            Operations = [new() { Op = "add", Path = $"members[value eq \"{orgUser.Id}\"]" }],
+            Schemas = [ScimConstants.Scim2SchemaUser]
+        };
+
+        await sutProvider.Sut.PatchGroupAsync(group, scimPatchModel);
+
+        await sutProvider.GetDependency<IEventService>().Received(1).LogOrganizationUserEventsAsync(
+            Arg.Is<IEnumerable<(OrganizationUser, EventType, EventSystemUser, DateTime?)>>(events =>
+                events.Single().Item1 == orgUser &&
+                events.Single().Item2 == EventType.OrganizationUser_UpdatedGroups &&
+                events.Single().Item3 == EventSystemUser.SCIM &&
+                events.Single().Item4 == _expectedRevisionDate));
+    }
+
+    [Theory]
+    [BitAutoData]
+    public async Task PatchGroup_AddListMembers_LogsEventsOnlyForNewMembersInOrganization(
+        Organization organization, Group group, ICollection<Guid> existingMembers,
+        OrganizationUser newOrgUser, OrganizationUser otherOrgUser)
+    {
+        var sutProvider = SetupSutProvider();
+        group.OrganizationId = organization.Id;
+        newOrgUser.OrganizationId = organization.Id;
+        var alreadyMember = existingMembers.First();
+        List<Guid> userIds = [newOrgUser.Id, otherOrgUser.Id, alreadyMember];
+
+        sutProvider.GetDependency<IGroupRepository>()
+            .GetManyUserIdsByIdAsync(group.Id, true)
+            .Returns(existingMembers);
+        sutProvider.GetDependency<IOrganizationUserRepository>()
+            .GetManyAsync(Arg.Is<IEnumerable<Guid>>(ids =>
+                ids.ToHashSet().SetEquals(new[] { newOrgUser.Id, otherOrgUser.Id })))
+            .Returns([newOrgUser, otherOrgUser]);
+
+        var scimPatchModel = new ScimPatchModel
+        {
+            Operations =
+            [
+                new()
+                {
+                    Op = "add",
+                    Path = "members",
+                    Value = JsonDocument.Parse(JsonSerializer.Serialize(userIds.Select(uid => new { value = uid }).ToArray())).RootElement
+                }
+            ],
+            Schemas = [ScimConstants.Scim2SchemaUser]
+        };
+
+        await sutProvider.Sut.PatchGroupAsync(group, scimPatchModel);
+
+        await sutProvider.GetDependency<IEventService>().Received(1).LogOrganizationUserEventsAsync(
+            Arg.Is<IEnumerable<(OrganizationUser, EventType, EventSystemUser, DateTime?)>>(events =>
+                events.Single().Item1 == newOrgUser &&
+                events.Single().Item2 == EventType.OrganizationUser_UpdatedGroups &&
+                events.Single().Item3 == EventSystemUser.SCIM));
+    }
+
+    [Theory]
+    [BitAutoData]
+    public async Task PatchGroup_AddSingleMember_AlreadyInGroup_DoesNotLogEvent(
+        Organization organization, Group group, ICollection<Guid> existingMembers)
+    {
+        var sutProvider = SetupSutProvider();
+        group.OrganizationId = organization.Id;
+
+        sutProvider.GetDependency<IGroupRepository>()
+            .GetManyUserIdsByIdAsync(group.Id, true)
+            .Returns(existingMembers);
+
+        var scimPatchModel = new ScimPatchModel
+        {
+            Operations = [new() { Op = "add", Path = $"members[value eq \"{existingMembers.First()}\"]" }],
+            Schemas = [ScimConstants.Scim2SchemaUser]
+        };
+
+        await sutProvider.Sut.PatchGroupAsync(group, scimPatchModel);
+
+        await sutProvider.GetDependency<IEventService>().DidNotReceiveWithAnyArgs()
+            .LogOrganizationUserEventsAsync(default(IEnumerable<(OrganizationUser, EventType, EventSystemUser, DateTime?)>)!);
+    }
+
+    [Theory]
+    [BitAutoData]
+    public async Task PatchGroup_ReplaceListMembers_LogsEventsForAddedAndRemovedMembers(
+        Organization organization, Group group, OrganizationUser keptUser, OrganizationUser removedUser,
+        OrganizationUser addedUser)
+    {
+        var sutProvider = SetupSutProvider();
+        group.OrganizationId = organization.Id;
+        keptUser.OrganizationId = organization.Id;
+        removedUser.OrganizationId = organization.Id;
+        addedUser.OrganizationId = organization.Id;
+
+        sutProvider.GetDependency<IGroupRepository>()
+            .GetManyUserIdsByIdAsync(group.Id)
+            .Returns([keptUser.Id, removedUser.Id]);
+        sutProvider.GetDependency<IOrganizationUserRepository>()
+            .GetManyAsync(Arg.Is<IEnumerable<Guid>>(ids =>
+                ids.ToHashSet().SetEquals(new[] { removedUser.Id, addedUser.Id })))
+            .Returns([removedUser, addedUser]);
+
+        var scimPatchModel = new ScimPatchModel
+        {
+            Operations =
+            [
+                new()
+                {
+                    Op = "replace",
+                    Path = "members",
+                    Value = JsonDocument.Parse(JsonSerializer.Serialize(new[] { new { value = keptUser.Id }, new { value = addedUser.Id } })).RootElement
+                }
+            ],
+            Schemas = [ScimConstants.Scim2SchemaUser]
+        };
+
+        await sutProvider.Sut.PatchGroupAsync(group, scimPatchModel);
+
+        await sutProvider.GetDependency<IEventService>().Received(1).LogOrganizationUserEventsAsync(
+            Arg.Is<IEnumerable<(OrganizationUser, EventType, EventSystemUser, DateTime?)>>(events =>
+                events.Select(e => e.Item1).ToHashSet().SetEquals(new[] { removedUser, addedUser }) &&
+                events.All(e => e.Item2 == EventType.OrganizationUser_UpdatedGroups && e.Item3 == EventSystemUser.SCIM)));
     }
 
     private static SutProvider<PatchGroupCommand> SetupSutProvider()

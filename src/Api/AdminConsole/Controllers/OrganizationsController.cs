@@ -2,6 +2,7 @@
 #nullable disable
 
 using System.Text.Json;
+using Bit.Api.AdminConsole.Authorization;
 using Bit.Api.AdminConsole.Authorization.Requirements;
 using Bit.Api.AdminConsole.Models.Request.Organizations;
 using Bit.Api.AdminConsole.Models.Response;
@@ -11,6 +12,7 @@ using Bit.Api.Auth.Models.Request.Organizations;
 using Bit.Api.Auth.Models.Response.Organizations;
 using Bit.Api.Models.Request.Accounts;
 using Bit.Api.Models.Response;
+using Bit.Core.AdminConsole.AbilitiesCache;
 using Bit.Core.AdminConsole.Enums;
 using Bit.Core.AdminConsole.Models.Business.Tokenables;
 using Bit.Core.AdminConsole.Models.Data.Organizations.Policies;
@@ -69,6 +71,7 @@ public class OrganizationsController : Controller
     private readonly IOrganizationUpdateKeysCommand _organizationUpdateKeysCommand;
     private readonly IOrganizationUpdateCommand _organizationUpdateCommand;
     private readonly IOrganizationUpdateCollectionManagementCommand _organizationUpdateCollectionManagementCommand;
+    private readonly IOrganizationAbilityCacheService _organizationAbilityCacheService;
 
     public OrganizationsController(
         IOrganizationRepository organizationRepository,
@@ -93,7 +96,8 @@ public class OrganizationsController : Controller
         IPricingClient pricingClient,
         IOrganizationUpdateKeysCommand organizationUpdateKeysCommand,
         IOrganizationUpdateCommand organizationUpdateCommand,
-        IOrganizationUpdateCollectionManagementCommand organizationUpdateCollectionManagementCommand)
+        IOrganizationUpdateCollectionManagementCommand organizationUpdateCollectionManagementCommand,
+        IOrganizationAbilityCacheService organizationAbilityCacheService)
     {
         _organizationRepository = organizationRepository;
         _organizationUserRepository = organizationUserRepository;
@@ -118,6 +122,7 @@ public class OrganizationsController : Controller
         _organizationUpdateKeysCommand = organizationUpdateKeysCommand;
         _organizationUpdateCommand = organizationUpdateCommand;
         _organizationUpdateCollectionManagementCommand = organizationUpdateCollectionManagementCommand;
+        _organizationAbilityCacheService = organizationAbilityCacheService;
     }
 
     [HttpGet("{id}")]
@@ -453,7 +458,7 @@ public class OrganizationsController : Controller
     {
         return type switch
         {
-            OrganizationApiKeyType.Scim => await _currentContext.ManageScim(orgId),
+            OrganizationApiKeyType.Scim => await _currentContext.CanManageScimAsync(_organizationAbilityCacheService, orgId),
             _ => await _currentContext.OrganizationOwner(orgId),
         };
     }
