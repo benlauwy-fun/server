@@ -905,6 +905,49 @@ public class PatchGroupCommandTests
 
     [Theory]
     [BitAutoData]
+    public async Task PatchGroup_RemoveListMembers_LogsEventsOnlyForRemovedMembers(
+        Organization organization, Group group, ICollection<Guid> existingMembers,
+        OrganizationUser removedOrgUser, Guid nonMember)
+    {
+        var sutProvider = SetupSutProvider();
+        group.OrganizationId = organization.Id;
+        removedOrgUser.OrganizationId = organization.Id;
+        var members = existingMembers.Append(removedOrgUser.Id).ToList();
+        List<Guid> requestedIds = [removedOrgUser.Id, removedOrgUser.Id, nonMember];
+
+        sutProvider.GetDependency<IGroupRepository>()
+            .GetManyUserIdsByIdAsync(group.Id)
+            .Returns(members);
+        sutProvider.GetDependency<IOrganizationUserRepository>()
+            .GetManyAsync(Arg.Is<IEnumerable<Guid>>(ids => ids.Single() == removedOrgUser.Id))
+            .Returns([removedOrgUser]);
+
+        var scimPatchModel = new ScimPatchModel
+        {
+            Operations =
+            [
+                new()
+                {
+                    Op = "remove",
+                    Path = "members",
+                    Value = JsonDocument.Parse(JsonSerializer.Serialize(requestedIds.Select(id => new { value = id }).ToArray())).RootElement
+                }
+            ],
+            Schemas = [ScimConstants.Scim2SchemaUser]
+        };
+
+        await sutProvider.Sut.PatchGroupAsync(group, scimPatchModel);
+
+        await sutProvider.GetDependency<IEventService>().Received(1).LogOrganizationUserEventsAsync(
+            Arg.Is<IEnumerable<(OrganizationUser, EventType, EventSystemUser, DateTime?)>>(events =>
+                events.Single().Item1 == removedOrgUser &&
+                events.Single().Item2 == EventType.OrganizationUser_UpdatedGroups &&
+                events.Single().Item3 == EventSystemUser.SCIM &&
+                events.Single().Item4 == _expectedRevisionDate));
+    }
+
+    [Theory]
+    [BitAutoData]
     public async Task PatchGroup_AddSingleMember_LogsUpdatedGroupsEvent(
         Organization organization, Group group, ICollection<Guid> existingMembers, OrganizationUser orgUser)
     {
