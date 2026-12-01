@@ -18,6 +18,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 using Sustainsys.Saml2.AspNetCore2;
+using Sustainsys.Saml2.Exceptions;
 using Sustainsys.Saml2.Metadata;
 
 namespace Bit.SSO.Test.Utilities;
@@ -138,6 +139,72 @@ public class DynamicAuthenticationSchemeProviderTests
         Assert.Contains(
             saml2Options.Notifications.MetadataCreated.GetInvocationList(),
             d => d.Method.Name == nameof(DynamicAuthenticationSchemeProvider.OnMetadataCreated));
+    }
+
+    [Theory, BitAutoData]
+    public async Task GetSchemeAsync_Saml2ConfigValidateCertificates_ValidatesOfflineWithoutDownloads(
+        Guid organizationId,
+        SutProvider<DynamicAuthenticationSchemeProvider> sutProvider)
+    {
+        using var listener = new Saml2CertificateChainValidatorTests.RequestCountingListener();
+        using var idpSigningCertificate =
+            Saml2CertificateChainValidatorTests.BuildCertificateWithDownloadUrls(listener.Url);
+
+        var saml2Options = await GetSaml2OptionsAsync(
+            sutProvider, organizationId, idpSigningCertificate, validateCertificates: true);
+
+        Assert.False(saml2Options.SPOptions.ValidateCertificates);
+        Assert.Throws<InvalidSignatureException>(() => saml2Options.Notifications.MessageUnbound(null!));
+        Assert.Equal(0, listener.ConnectionCount);
+    }
+
+    [Theory, BitAutoData]
+    public async Task GetSchemeAsync_Saml2ConfigValidateCertificatesOff_DoesNotValidateTheChain(
+        Guid organizationId,
+        SutProvider<DynamicAuthenticationSchemeProvider> sutProvider)
+    {
+        using var listener = new Saml2CertificateChainValidatorTests.RequestCountingListener();
+        using var idpSigningCertificate =
+            Saml2CertificateChainValidatorTests.BuildCertificateWithDownloadUrls(listener.Url);
+
+        var saml2Options = await GetSaml2OptionsAsync(
+            sutProvider, organizationId, idpSigningCertificate, validateCertificates: false);
+
+        Assert.False(saml2Options.SPOptions.ValidateCertificates);
+        saml2Options.Notifications.MessageUnbound(null!);
+        Assert.Equal(0, listener.ConnectionCount);
+    }
+
+    private static async Task<Saml2Options> GetSaml2OptionsAsync(
+        SutProvider<DynamicAuthenticationSchemeProvider> sutProvider,
+        Guid organizationId,
+        X509Certificate2 idpSigningCertificate,
+        bool validateCertificates)
+    {
+        sutProvider.SetDependency<IOptions<AuthenticationOptions>>(
+            Options.Create(new AuthenticationOptions()));
+        sutProvider.SetDependency<IOptionsMonitorCache<Saml2Options>>(
+            Substitute.For<IExtendedOptionsMonitorCache<Saml2Options>>());
+        sutProvider.SetDependency<IOptionsMonitorCache<OpenIdConnectOptions>>(
+            Substitute.For<IExtendedOptionsMonitorCache<OpenIdConnectOptions>>());
+        sutProvider.SetDependency(new SamlEnvironment());
+        sutProvider.Create();
+
+        var ssoConfig = new SsoConfig { OrganizationId = organizationId, Enabled = true };
+        ssoConfig.SetData(new SsoConfigurationData
+        {
+            ConfigType = SsoType.Saml2,
+            IdpEntityId = "https://idp.example.com",
+            IdpSingleSignOnServiceUrl = "https://idp.example.com/sso",
+            IdpX509PublicCert = CoreHelpers.Base64UrlEncode(idpSigningCertificate.RawData),
+            SpValidateCertificates = validateCertificates,
+        });
+        sutProvider.GetDependency<ISsoConfigRepository>()
+            .GetByOrganizationIdAsync(organizationId)
+            .Returns(ssoConfig);
+
+        var scheme = await sutProvider.Sut.GetSchemeAsync(organizationId.ToString());
+        return Assert.IsType<Saml2Options>(((DynamicAuthenticationScheme)scheme).Options);
     }
 
     [Theory, BitAutoData]

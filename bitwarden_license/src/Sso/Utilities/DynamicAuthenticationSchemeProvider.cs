@@ -386,7 +386,9 @@ public class DynamicAuthenticationSchemeProvider : AuthenticationSchemeProvider
             NameIdPolicy = new Saml2NameIdPolicy(allowCreate, GetNameIdFormat(config.SpNameIdFormat)),
             WantAssertionsSigned = config.SpWantAssertionsSigned,
             AuthenticateRequestSigningBehavior = GetSigningBehavior(config.SpSigningBehavior),
-            ValidateCertificates = config.SpValidateCertificates,
+            // Sustainsys.Saml2 validation downloads URLs from the organization's certificate.
+            // Saml2CertificateChainValidator validates offline instead, below.
+            ValidateCertificates = false,
         };
         if (!string.IsNullOrWhiteSpace(config.SpMinIncomingSigningAlgorithm))
         {
@@ -421,10 +423,12 @@ public class DynamicAuthenticationSchemeProvider : AuthenticationSchemeProvider
         {
             idp.OutboundSigningAlgorithm = config.IdpOutboundSigningAlgorithm;
         }
+        X509Certificate2 idpSigningCertificate = null;
         if (!string.IsNullOrWhiteSpace(config.IdpX509PublicCert))
         {
             var cert = CoreHelpers.Base64UrlDecode(config.IdpX509PublicCert);
-            idp.SigningKeys.AddConfiguredKey(X509CertificateLoader.LoadCertificate(cert));
+            idpSigningCertificate = X509CertificateLoader.LoadCertificate(cert);
+            idp.SigningKeys.AddConfiguredKey(idpSigningCertificate);
         }
         idp.ArtifactResolutionServiceUrls.Clear();
         // This must happen last since it calls Validate() internally.
@@ -440,6 +444,14 @@ public class DynamicAuthenticationSchemeProvider : AuthenticationSchemeProvider
         options.IdentityProviders.Add(idp);
 
         options.Notifications.MetadataCreated += OnMetadataCreated;
+
+        if (config.SpValidateCertificates && idpSigningCertificate != null)
+        {
+            // Every inbound message Sustainsys.Saml2 verifies is unbound first, both on the
+            // assertion consumer service and on single logout.
+            options.Notifications.MessageUnbound += _ =>
+                Saml2CertificateChainValidator.EnsureChainValid(idpSigningCertificate);
+        }
 
         return new DynamicAuthenticationScheme(name, name, typeof(Saml2Handler), options, SsoType.Saml2);
     }

@@ -37,11 +37,13 @@ public static class Saml2AcsPostHarness
     /// A caller can give the service provider certificate, to let the handler decrypt an assertion.
     /// A caller can allow unsolicited responses. Without this, the handler rejects a response that
     /// answers no request before it validates the signature.
+    /// A caller can turn on the organization's certificate validation setting.
     /// </summary>
     public static async Task<Saml2AcsArrangement> ArrangeAsync(
         string assertionElement, string issuer = IdpEntityId, bool wantAssertionsSigned = false,
         bool rsa15DeprecationFlag = false, X509Certificate2? idpCertificate = null,
-        X509Certificate2? spCertificate = null, bool allowUnsolicitedResponse = false)
+        X509Certificate2? spCertificate = null, bool allowUnsolicitedResponse = false,
+        bool validateCertificates = false)
     {
         var builder = new SsoTestDataBuilder()
             .WithSsoConfig(cfg => cfg!.SetData(new SsoConfigurationData
@@ -52,6 +54,7 @@ public static class Saml2AcsPostHarness
                 IdpX509PublicCert = CoreHelpers.Base64UrlEncode((idpCertificate ?? BuildIdpCertificate()).RawData),
                 SpWantAssertionsSigned = wantAssertionsSigned,
                 IdpAllowUnsolicitedAuthnResponse = allowUnsolicitedResponse,
+                SpValidateCertificates = validateCertificates,
             }));
         if (spCertificate != null)
         {
