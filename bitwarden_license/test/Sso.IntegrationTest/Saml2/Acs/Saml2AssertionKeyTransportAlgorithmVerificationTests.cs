@@ -75,7 +75,7 @@ public class Saml2AssertionKeyTransportAlgorithmVerificationTests
         var probe = new MailProbe(arrangement.Mailer);
 
         // Act
-        await CouldHandleRejectingRsa15Async(samlOptions, organizationId.ToString(), context);
+        await AssertRejectsRsa15Async(samlOptions, organizationId.ToString(), context);
         await probe.Sent;
         await Task.Delay(_negativeWait);
 
@@ -128,9 +128,9 @@ public class Saml2AssertionKeyTransportAlgorithmVerificationTests
         var probe = new MailProbe(arrangement.Mailer);
 
         // Act
-        await CouldHandleRejectingRsa15Async(samlOptions, organizationId.ToString(), context);
+        await AssertRejectsRsa15Async(samlOptions, organizationId.ToString(), context);
         await probe.Sent;
-        await CouldHandleRejectingRsa15Async(samlOptions, organizationId.ToString(), context);
+        await AssertRejectsRsa15Async(samlOptions, organizationId.ToString(), context);
         await Task.Delay(_negativeWait);
 
         // Assert
@@ -155,7 +155,7 @@ public class Saml2AssertionKeyTransportAlgorithmVerificationTests
 
         // Act
         await Task.WhenAll(contexts
-            .Select(c => Task.Run(() => CouldHandleRejectingRsa15Async(samlOptions, organizationId.ToString(), c))));
+            .Select(c => Task.Run(() => AssertRejectsRsa15Async(samlOptions, organizationId.ToString(), c))));
         await probe.Sent;
         await Task.Delay(_negativeWait);
 
@@ -177,7 +177,7 @@ public class Saml2AssertionKeyTransportAlgorithmVerificationTests
             factory, organizationId, OrganizationUserType.Owner, OrganizationUserStatusType.Confirmed, NewEmail("owner"));
 
         // Act
-        await CouldHandleRejectingRsa15Async(samlOptions, organizationId.ToString(), context);
+        Assert.True(await samlOptions.CouldHandleAsync(organizationId.ToString(), context));
         await Task.Delay(_negativeWait);
 
         // Assert
@@ -199,7 +199,7 @@ public class Saml2AssertionKeyTransportAlgorithmVerificationTests
             factory, organizationId, OrganizationUserType.Owner, OrganizationUserStatusType.Confirmed, NewEmail("owner"));
 
         // Act
-        await CouldHandleRejectingRsa15Async(samlOptions, organizationId.ToString(), context);
+        Assert.True(await samlOptions.CouldHandleAsync(organizationId.ToString(), context));
         await Task.Delay(_negativeWait);
 
         // Assert
@@ -224,7 +224,7 @@ public class Saml2AssertionKeyTransportAlgorithmVerificationTests
             factory, organizationId, OrganizationUserType.Owner, OrganizationUserStatusType.Confirmed, NewEmail("owner"));
 
         // Act
-        await CouldHandleRejectingRsa15Async(samlOptions, organizationId.ToString(), context);
+        Assert.False(await samlOptions.CouldHandleAsync(organizationId.ToString(), context));
         await Task.Delay(_negativeWait);
 
         // Assert
@@ -246,7 +246,7 @@ public class Saml2AssertionKeyTransportAlgorithmVerificationTests
             factory, organizationId, OrganizationUserType.Owner, OrganizationUserStatusType.Confirmed, NewEmail("owner"));
 
         // Act
-        await CouldHandleRejectingRsa15Async(samlOptions, organizationId.ToString(), context);
+        await AssertRejectsRsa15Async(samlOptions, organizationId.ToString(), context);
         await Task.Delay(_negativeWait);
 
         // Assert
@@ -269,7 +269,7 @@ public class Saml2AssertionKeyTransportAlgorithmVerificationTests
         var probe = new MailProbe(arrangement.Mailer);
 
         // Act
-        await CouldHandleRejectingRsa15Async(samlOptions, organizationId.ToString(), context);
+        await AssertRejectsRsa15Async(samlOptions, organizationId.ToString(), context);
 
         // Assert
         await probe.Sent;
@@ -291,7 +291,7 @@ public class Saml2AssertionKeyTransportAlgorithmVerificationTests
             factory, organizationId, OrganizationUserType.Owner, OrganizationUserStatusType.Confirmed, NewEmail("owner"));
 
         // Act
-        await CouldHandleRejectingRsa15Async(samlOptions, organizationId.ToString(), context);
+        await AssertRejectsRsa15Async(samlOptions, organizationId.ToString(), context);
         await Task.Delay(_negativeWait);
 
         // Assert
@@ -356,10 +356,10 @@ public class Saml2AssertionKeyTransportAlgorithmVerificationTests
             {
                 throw new TimeoutException("Expected a second mailer call after the failed email send.");
             }
-            await CouldHandleRejectingRsa15Async(samlOptions, organizationId.ToString(), context);
+            await AssertRejectsRsa15Async(samlOptions, organizationId.ToString(), context);
             await Task.Delay(10);
         }
-        await CouldHandleRejectingRsa15Async(samlOptions, organizationId.ToString(), context);
+        await AssertRejectsRsa15Async(samlOptions, organizationId.ToString(), context);
         await Task.Delay(_negativeWait);
 
         // Assert
@@ -402,7 +402,7 @@ public class Saml2AssertionKeyTransportAlgorithmVerificationTests
             factory, organizationId, OrganizationUserType.Admin, OrganizationUserStatusType.Confirmed, adminEmail);
 
         // Act
-        await CouldHandleRejectingRsa15Async(samlOptions, organizationId.ToString(), context);
+        await AssertRejectsRsa15Async(samlOptions, organizationId.ToString(), context);
         await deliveryService.Completed.WaitAsync(TimeSpan.FromSeconds(10));
 
         // Assert
@@ -412,17 +412,11 @@ public class Saml2AssertionKeyTransportAlgorithmVerificationTests
             message.ToEmails.Order(StringComparer.OrdinalIgnoreCase));
     }
 
-    // Every request path rejects RSA 1.5 after the notice is queued.
-    private static async Task CouldHandleRejectingRsa15Async(Saml2Options samlOptions, string scheme, HttpContext context)
+    // Every RSA 1.5 request is rejected after the notice is queued.
+    private static async Task AssertRejectsRsa15Async(Saml2Options samlOptions, string scheme, HttpContext context)
     {
-        try
-        {
-            await samlOptions.CouldHandleAsync(scheme, context);
-        }
-        catch (Exception exception)
-            when (exception.Message == Saml2EncryptedAssertionInspector.KeyTransportAlgorithmNotAcceptedMessage)
-        {
-        }
+        var exception = await Assert.ThrowsAsync<Exception>(() => samlOptions.CouldHandleAsync(scheme, context));
+        Assert.Equal(Saml2EncryptedAssertionInspector.KeyTransportAlgorithmNotAcceptedMessage, exception.Message);
     }
 
     private static string NewEmail(string label) => $"{label}_{Guid.NewGuid()}@test.com";
