@@ -72,11 +72,21 @@ public class CreatePremiumCloudHostedSubscriptionCommand(
         // These are: 'canceled' (user canceled) and 'incomplete_expired' (payment failed and time expired).
         // We allow users with terminal subscriptions to create a new subscription even if user.Premium is still true,
         // enabling the resubscribe workflow without requiring Premium status to be cleared first.
-        var hasTerminalSubscription = await HasTerminalSubscriptionAsync(user);
+        var existingSubscriptionStatus = await GetExistingSubscriptionStatusAsync(user);
+        var hasTerminalSubscription = existingSubscriptionStatus is
+            SubscriptionStatus.Canceled or
+            SubscriptionStatus.IncompleteExpired;
 
         if (user.Premium && !hasTerminalSubscription)
         {
             return new BadRequest("Already a premium user.");
+        }
+
+        // The first payment of the existing subscription can still succeed, so a second subscription is not allowed
+        // until it becomes active or expires.
+        if (existingSubscriptionStatus == SubscriptionStatus.Incomplete)
+        {
+            return new BadRequest("A payment for your premium subscription is still pending.");
         }
 
         if (subscriptionPurchase.AdditionalStorageGb is < 0)
@@ -135,33 +145,15 @@ public class CreatePremiumCloudHostedSubscriptionCommand(
 
         var subscription = await CreateSubscriptionAsync(user.Id, customer, premiumPlan, subscriptionPurchase.AdditionalStorageGb > 0 ? subscriptionPurchase.AdditionalStorageGb : null, validatedCoupons, subscriptionPurchase.FromMarketing);
 
-        subscriptionPurchase.PaymentMethod.Switch(
-            tokenized =>
-            {
-                // ReSharper disable once SwitchStatementHandlesSomeKnownEnumValuesWithDefault
-                switch (tokenized)
-                {
-                    case { Type: TokenizablePaymentMethodType.PayPal }
-                        when subscription.Status == SubscriptionStatus.Incomplete:
-                    case { Type: not TokenizablePaymentMethodType.PayPal }
-                        when subscription.Status is SubscriptionStatus.Active or SubscriptionStatus.Incomplete:
-                        {
-                            user.Premium = true;
-                            user.PremiumExpirationDate = subscription.GetCurrentPeriodEnd();
-                            break;
-                        }
-                }
-            },
-            _ =>
-            {
-                if (subscription.Status != SubscriptionStatus.Active)
-                {
-                    return;
-                }
-
-                user.Premium = true;
-                user.PremiumExpirationDate = subscription.GetCurrentPeriodEnd();
-            });
+        /*
+         * Premium is only granted once the first invoice has been paid. An incomplete subscription (failed card charge,
+         * pending 3-D Secure or unpaid PayPal invoice) is enabled later by the subscription webhook when it becomes active.
+         */
+        if (subscription.Status == SubscriptionStatus.Active)
+        {
+            user.Premium = true;
+            user.PremiumExpirationDate = subscription.GetCurrentPeriodEnd();
+        }
 
         user.Gateway = GatewayType.Stripe;
         user.GatewayCustomerId = customer.Id;
@@ -382,22 +374,30 @@ public class CreatePremiumCloudHostedSubscriptionCommand(
 
         await braintreeService.PayInvoice(new UserId(userId), invoice);
 
-        return subscription;
+        try
+        {
+            return await stripeAdapter.GetSubscriptionAsync(subscription.Id);
+        }
+        catch (Exception ex)
+        {
+            // Keep the incomplete subscription so the user is still linked to it; the webhook enables premium once it is active.
+            _logger.LogError(ex, "Unable to fetch subscription {SubscriptionId} for user {UserId} after paying its invoice with Braintree",
+                subscription.Id, userId);
+            return subscription;
+        }
     }
 
-    private async Task<bool> HasTerminalSubscriptionAsync(User user)
+    private async Task<string?> GetExistingSubscriptionStatusAsync(User user)
     {
         if (string.IsNullOrEmpty(user.GatewaySubscriptionId))
         {
-            return false;
+            return null;
         }
 
         try
         {
             var existingSubscription = await stripeAdapter.GetSubscriptionAsync(user.GatewaySubscriptionId);
-            return existingSubscription.Status is
-                SubscriptionStatus.Canceled or
-                SubscriptionStatus.IncompleteExpired;
+            return existingSubscription.Status;
         }
         catch (Exception ex)
         {
@@ -405,7 +405,7 @@ public class CreatePremiumCloudHostedSubscriptionCommand(
             // Log the issue but proceed with subscription creation to avoid blocking legitimate resubscribe attempts
             _logger.LogWarning(ex, "Unable to fetch existing subscription {SubscriptionId} for user {UserId}. Proceeding with subscription creation",
                 user.GatewaySubscriptionId, user.Id);
-            return false;
+            return null;
         }
     }
 }
