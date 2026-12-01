@@ -237,9 +237,11 @@ public class PatchGroupCommand : IPatchGroupCommand
             return;
         }
 
+        // The replica may lag, so read the primary to log only members this request actually adds.
+        var currentMembers = await _groupRepository.GetManyUserIdsByIdAsync(group.Id);
         var revisionDate = _timeProvider.GetUtcNow().UtcDateTime;
         await _groupRepository.AddGroupUsersByIdAsync(group.Id, usersToAdd, revisionDate);
-        await LogUpdatedGroupsEventsAsync(group, usersToAdd.Except(groupMembers), revisionDate);
+        await LogUpdatedGroupsEventsAsync(group, usersToAdd.Except(currentMembers), revisionDate);
     }
 
     private async Task LogUpdatedGroupsEventsAsync(Group group, IEnumerable<Guid> changedOrgUserIds, DateTime eventDate)

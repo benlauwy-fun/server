@@ -937,7 +937,7 @@ public class PatchGroupCommandTests
 
     [Theory]
     [BitAutoData]
-    public async Task PatchGroup_AddListMembers_LogsEventsOnlyForNewMembersInOrganization(
+    public async Task PatchGroup_AddListMembers_LogsEventsOnlyForMembersMissingFromPrimary(
         Organization organization, Group group, ICollection<Guid> existingMembers,
         OrganizationUser newOrgUser, OrganizationUser otherOrgUser)
     {
@@ -950,10 +950,13 @@ public class PatchGroupCommandTests
         sutProvider.GetDependency<IGroupRepository>()
             .GetManyUserIdsByIdAsync(group.Id, true)
             .Returns(existingMembers);
+        // The primary also lists a member the replica has not caught up with yet.
+        sutProvider.GetDependency<IGroupRepository>()
+            .GetManyUserIdsByIdAsync(group.Id)
+            .Returns(existingMembers.Append(otherOrgUser.Id).ToList());
         sutProvider.GetDependency<IOrganizationUserRepository>()
-            .GetManyAsync(Arg.Is<IEnumerable<Guid>>(ids =>
-                ids.ToHashSet().SetEquals(new[] { newOrgUser.Id, otherOrgUser.Id })))
-            .Returns([newOrgUser, otherOrgUser]);
+            .GetManyAsync(Arg.Is<IEnumerable<Guid>>(ids => ids.Single() == newOrgUser.Id))
+            .Returns([newOrgUser]);
 
         var scimPatchModel = new ScimPatchModel
         {
