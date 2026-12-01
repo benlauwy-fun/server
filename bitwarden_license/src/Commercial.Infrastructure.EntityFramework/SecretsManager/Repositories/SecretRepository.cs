@@ -353,6 +353,7 @@ public class SecretRepository : Repository<Core.SecretsManager.Entities.Secret, 
 
     public async Task<Dictionary<Guid, (bool Read, bool Write)>> AccessToSecretsAsync(
         IEnumerable<Guid> ids,
+        Guid organizationId,
         Guid userId,
         AccessClientType accessType)
     {
@@ -361,7 +362,7 @@ public class SecretRepository : Repository<Core.SecretsManager.Entities.Secret, 
 
         var secrets = dbContext.Secret
             .AsNoTracking()
-            .Where(s => ids.Contains(s.Id));
+            .Where(s => ids.Contains(s.Id) && s.OrganizationId == organizationId);
 
         var accessQuery = BuildSecretAccessQuery(secrets, userId, accessType);
 

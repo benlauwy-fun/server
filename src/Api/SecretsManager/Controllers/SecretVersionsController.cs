@@ -137,7 +137,9 @@ public class SecretVersionsController : Controller
         var secretIds = versions.Select(v => v.SecretId).Distinct().ToList();
         var secrets = (await _secretRepository.GetManyByIds(secretIds)).ToList();
 
-        if (!secrets.Any())
+        // GetManyByIds skips trashed secrets, so a missing parent must not let the remaining
+        // secrets decide the organization for the whole request.
+        if (secrets.Count != secretIds.Count)
         {
             throw new NotFoundException();
         }
@@ -152,7 +154,7 @@ public class SecretVersionsController : Controller
 
         var (accessClient, accessClientId) = await GetAccessContextAsync(organizationId);
 
-        var accessResults = await _secretRepository.AccessToSecretsAsync(secretIds, accessClientId, accessClient);
+        var accessResults = await _secretRepository.AccessToSecretsAsync(secretIds, organizationId, accessClientId, accessClient);
         if (secretIds.Any(id => !accessResults.TryGetValue(id, out var access) || !access.Read))
         {
             throw new NotFoundException();
@@ -233,7 +235,7 @@ public class SecretVersionsController : Controller
         var secrets = await _secretRepository.GetManyByIds(secretIds);
         var secretsList = secrets.ToList();
 
-        if (!secretsList.Any())
+        if (secretsList.Count != secretIds.Count)
         {
             throw new NotFoundException();
         }
@@ -247,7 +249,7 @@ public class SecretVersionsController : Controller
 
         var (accessClient, accessClientId) = await GetAccessContextAsync(organizationId);
 
-        var accessResults = await _secretRepository.AccessToSecretsAsync(secretIds, accessClientId, accessClient);
+        var accessResults = await _secretRepository.AccessToSecretsAsync(secretIds, organizationId, accessClientId, accessClient);
         if (secretIds.Any(id => !accessResults.TryGetValue(id, out var access) || !access.Write))
         {
             throw new NotFoundException();

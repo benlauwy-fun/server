@@ -411,4 +411,73 @@ public class SecretVersionsControllerTests : IClassFixture<ApiApplicationFactory
 
         Assert.Empty(await _secretVersionRepository.GetManyBySecretIdAsync(secret.Id));
     }
+
+    [Theory]
+    [InlineData("/secret-versions/get-by-ids")]
+    [InlineData("/secret-versions/delete")]
+    public async Task BulkEndpoints_VersionOfTrashedSecretInAnotherOrganization_NotFound(string endpoint)
+    {
+        var (org, _) = await _organizationHelper.Initialize(true, true, true);
+
+        var ownSecret = await _secretRepository.CreateWithoutVersionHistoryAsync(new Secret
+        {
+            OrganizationId = org.Id,
+            Key = _mockEncryptedString,
+            Value = _mockEncryptedString,
+            Note = _mockEncryptedString
+        });
+        var ownVersion = await AddVersionAsync(ownSecret, _mockEncryptedString, DateTime.UtcNow.AddDays(-1));
+
+        var otherOrg = await _organizationHelper.CreateSmOrganizationAsync();
+        var otherSecret = await _secretRepository.CreateWithoutVersionHistoryAsync(new Secret
+        {
+            OrganizationId = otherOrg.Id,
+            Key = _mockEncryptedString,
+            Value = _mockEncryptedString,
+            Note = _mockEncryptedString
+        });
+        var otherVersion = await AddVersionAsync(otherSecret, _mockEncryptedString, DateTime.UtcNow.AddDays(-1));
+        await _secretRepository.SoftDeleteManyByIdAsync(new[] { otherSecret.Id });
+
+        await _loginHelper.LoginAsync(_email);
+        var response = await _client.PostAsJsonAsync(endpoint, new List<Guid> { ownVersion.Id, otherVersion.Id });
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.NotNull(await _secretVersionRepository.GetByIdAsync(otherVersion.Id));
+        Assert.NotNull(await _secretVersionRepository.GetByIdAsync(ownVersion.Id));
+    }
+
+    [Theory]
+    [InlineData(AccessClientType.NoAccessCheck)]
+    [InlineData(AccessClientType.User)]
+    public async Task AccessToSecretsAsync_ExcludesSecretsOutsideOrganization(AccessClientType accessClientType)
+    {
+        var (org, owner) = await _organizationHelper.Initialize(true, true, true);
+
+        var ownSecret = await _secretRepository.CreateWithoutVersionHistoryAsync(new Secret
+        {
+            OrganizationId = org.Id,
+            Key = _mockEncryptedString,
+            Value = _mockEncryptedString,
+            Note = _mockEncryptedString
+        });
+
+        var otherOrg = await _organizationHelper.CreateSmOrganizationAsync();
+        var otherSecret = await _secretRepository.CreateWithoutVersionHistoryAsync(new Secret
+        {
+            OrganizationId = otherOrg.Id,
+            Key = _mockEncryptedString,
+            Value = _mockEncryptedString,
+            Note = _mockEncryptedString
+        });
+
+        var access = await _secretRepository.AccessToSecretsAsync(
+            new[] { ownSecret.Id, otherSecret.Id }, org.Id, owner.UserId!.Value, accessClientType);
+
+        Assert.DoesNotContain(otherSecret.Id, access.Keys);
+        if (accessClientType == AccessClientType.NoAccessCheck)
+        {
+            Assert.Equal((true, true), access[ownSecret.Id]);
+        }
+    }
 }
