@@ -20,15 +20,18 @@ public class CollectionsController : Controller
 {
     private readonly ICollectionRepository _collectionRepository;
     private readonly IUpdateCollectionCommand _updateCollectionCommand;
+    private readonly IDeleteCollectionCommand _deleteCollectionCommand;
     private readonly ICurrentContext _currentContext;
 
     public CollectionsController(
         ICollectionRepository collectionRepository,
         IUpdateCollectionCommand updateCollectionCommand,
+        IDeleteCollectionCommand deleteCollectionCommand,
         ICurrentContext currentContext)
     {
         _collectionRepository = collectionRepository;
         _updateCollectionCommand = updateCollectionCommand;
+        _deleteCollectionCommand = deleteCollectionCommand;
         _currentContext = currentContext;
     }
 
@@ -112,6 +115,7 @@ public class CollectionsController : Controller
     /// <param name="id">The identifier of the collection to be deleted.</param>
     [HttpDelete("{id}")]
     [ProducesResponseType((int)HttpStatusCode.OK)]
+    [ProducesResponseType(typeof(ErrorResponseModel), (int)HttpStatusCode.BadRequest)]
     [ProducesResponseType((int)HttpStatusCode.NotFound)]
     public async Task<IActionResult> Delete(Guid id)
     {
@@ -121,12 +125,7 @@ public class CollectionsController : Controller
             return new NotFoundResult();
         }
 
-        if (collection.Type == CollectionType.DefaultUserCollection)
-        {
-            return new BadRequestObjectResult(new ErrorResponseModel("You cannot delete a collection with the type as DefaultUserCollection."));
-        }
-
-        await _collectionRepository.DeleteAsync(collection);
+        await _deleteCollectionCommand.DeleteAsync(collection);
         return new OkResult();
     }
 }
