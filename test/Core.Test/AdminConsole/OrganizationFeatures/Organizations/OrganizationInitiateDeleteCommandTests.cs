@@ -48,6 +48,36 @@ public class OrganizationInitiateDeleteCommandTests
     }
 
     [Theory, BitAutoData]
+    public async Task InitiateDeleteAsync_LookalikeEmailMatchesAdmin_SendsToStoredEmail(
+        Organization organization, User orgAdmin, OrganizationUserOrganizationDetails orgAdminUser,
+        string token, SutProvider<OrganizationInitiateDeleteCommand> sutProvider)
+    {
+        orgAdmin.Email = "alice@acme-mail.example";
+        const string lookalikeEmail = "alice@acm\u00e9-mail.example";
+        orgAdminUser.Type = OrganizationUserType.Owner;
+        orgAdminUser.Status = OrganizationUserStatusType.Confirmed;
+
+        sutProvider.GetDependency<IUserRepository>()
+            .GetByEmailAsync(lookalikeEmail)
+            .Returns(orgAdmin);
+
+        sutProvider.GetDependency<IOrganizationUserRepository>()
+            .GetDetailsByUserAsync(orgAdmin.Id, organization.Id)
+            .Returns(orgAdminUser);
+
+        sutProvider.GetDependency<IDataProtectorTokenFactory<OrgDeleteTokenable>>()
+            .Protect(Arg.Any<OrgDeleteTokenable>())
+            .Returns(token);
+
+        await sutProvider.Sut.InitiateDeleteAsync(organization, lookalikeEmail);
+
+        await sutProvider.GetDependency<IMailService>().Received(1)
+            .SendInitiateDeleteOrganzationEmailAsync(orgAdmin.Email, organization, token);
+        await sutProvider.GetDependency<IMailService>().DidNotReceive()
+            .SendInitiateDeleteOrganzationEmailAsync(lookalikeEmail, Arg.Any<Organization>(), Arg.Any<string>());
+    }
+
+    [Theory, BitAutoData]
     public async Task InitiateDeleteAsync_ValidAdminUser_IssuesTokenValidFor48Hours(
         Organization organization, User orgAdmin, OrganizationUserOrganizationDetails orgAdminUser)
     {

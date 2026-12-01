@@ -54,6 +54,53 @@ public class UserServiceTests
     }
 
     [Theory, BitAutoData]
+    public async Task SendMasterPasswordHintAsync_LookalikeEmailMatchesUser_SendsHintToStoredEmail(
+        SutProvider<UserService> sutProvider, User user)
+    {
+        user.Email = "alice@acme-mail.example";
+        user.MasterPasswordHint = "hint";
+        const string lookalikeEmail = "alice@acm\u00e9-mail.example";
+        sutProvider.GetDependency<IUserRepository>().GetByEmailAsync(lookalikeEmail).Returns(user);
+
+        await sutProvider.Sut.SendMasterPasswordHintAsync(lookalikeEmail);
+
+        await sutProvider.GetDependency<IMailService>().Received(1)
+            .SendMasterPasswordHintEmailAsync(user.Email, user.MasterPasswordHint);
+        await sutProvider.GetDependency<IMailService>().DidNotReceive()
+            .SendMasterPasswordHintEmailAsync(lookalikeEmail, Arg.Any<string>());
+    }
+
+    [Theory, BitAutoData]
+    public async Task SendMasterPasswordHintAsync_NoHint_SendsNoHintEmailToStoredEmail(
+        SutProvider<UserService> sutProvider, User user)
+    {
+        user.Email = "alice@acme-mail.example";
+        user.MasterPasswordHint = null;
+        const string lookalikeEmail = "ALICE@acm\u00e9-mail.example";
+        sutProvider.GetDependency<IUserRepository>().GetByEmailAsync(lookalikeEmail).Returns(user);
+
+        await sutProvider.Sut.SendMasterPasswordHintAsync(lookalikeEmail);
+
+        await sutProvider.GetDependency<IMailService>().Received(1).SendNoMasterPasswordHintEmailAsync(user.Email);
+        await sutProvider.GetDependency<IMailService>().DidNotReceive()
+            .SendNoMasterPasswordHintEmailAsync(lookalikeEmail);
+    }
+
+    [Theory, BitAutoData]
+    public async Task SendMasterPasswordHintAsync_UserNotFound_SendsNoEmail(
+        SutProvider<UserService> sutProvider, string email)
+    {
+        sutProvider.GetDependency<IUserRepository>().GetByEmailAsync(email).ReturnsNull();
+
+        await sutProvider.Sut.SendMasterPasswordHintAsync(email);
+
+        await sutProvider.GetDependency<IMailService>().DidNotReceiveWithAnyArgs()
+            .SendMasterPasswordHintEmailAsync(default!, default!);
+        await sutProvider.GetDependency<IMailService>().DidNotReceiveWithAnyArgs()
+            .SendNoMasterPasswordHintEmailAsync(default!);
+    }
+
+    [Theory, BitAutoData]
     public async Task EnablePremiumAsync_UserNotPremium_EnablesPremiumAndBumpsAccountRevisionDate(
         SutProvider<UserService> sutProvider, User user)
     {
