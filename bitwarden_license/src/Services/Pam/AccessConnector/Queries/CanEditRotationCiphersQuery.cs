@@ -68,17 +68,13 @@ public class CanEditRotationCiphersQuery : ICanEditRotationCiphersQuery
         foreach (var cipherId in cipherIds)
         {
             var cipher = await _cipherRepository.GetByIdAsync(cipherId);
-            // A permanently deleted cipher leaves its rotation config behind but has no credential left to release,
-            // so it must not block cleaning that config up. A member never gets here for one: it is not in their
-            // permissions.
-            if (cipher is null)
+            // Only this organization's ciphers carry its lease gate. A permanently deleted cipher leaves its rotation
+            // config behind with no credential to release, and another organization's cipher is refused by the
+            // organization-scoped commands; telling these apart here would reveal whether an ID exists elsewhere.
+            // A member never gets here for either: neither is in their permissions.
+            if (cipher is null || cipher.OrganizationId != organizationId)
             {
                 continue;
-            }
-
-            if (cipher.OrganizationId != organizationId)
-            {
-                return false;
             }
 
             try

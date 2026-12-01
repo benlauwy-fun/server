@@ -68,20 +68,6 @@ public class CanEditRotationCiphersQueryTests
         Assert.False(await sutProvider.Sut.CanEditAllAsync(organizationId, [plainId, gatedId]));
     }
 
-    [Theory, BitAutoData]
-    public async Task CanEditAllAsync_CipherInAnotherOrganization_ReturnsFalse(
-        Guid organizationId, Guid userId, Guid cipherId, SutProvider<CanEditRotationCiphersQuery> sutProvider)
-    {
-        sutProvider.GetDependency<ICurrentContext>().UserId.Returns(userId);
-        SetPermissions(sutProvider, organizationId, Permission(cipherId, edit: true, viewPassword: true));
-        SetCipher(sutProvider, Guid.NewGuid(), cipherId);
-
-        Assert.False(await sutProvider.Sut.CanEditAllAsync(organizationId, [cipherId]));
-
-        await sutProvider.GetDependency<ICipherLeaseGate>().DidNotReceiveWithAnyArgs()
-            .EnsureCanMutateAsync(default, default!);
-    }
-
     [Theory]
     [BitAutoData(false, true)]
     [BitAutoData(true, false)]
@@ -183,16 +169,26 @@ public class CanEditRotationCiphersQueryTests
             .GetByOrganization(organizationId);
     }
 
-    [Theory, BitAutoData]
-    public async Task CanEditAllAsync_OwnerWithAPermanentlyDeletedCipher_ReturnsTrue(
-        Guid organizationId, Guid userId, Guid deletedId, SutProvider<CanEditRotationCiphersQuery> sutProvider)
+    [Theory]
+    [BitAutoData(true)]
+    [BitAutoData(false)]
+    public async Task CanEditAllAsync_OwnerWithACipherOutsideTheOrganization_SkipsTheLeaseGate(
+        bool deleted, Guid organizationId, Guid userId, Guid cipherId,
+        SutProvider<CanEditRotationCiphersQuery> sutProvider)
     {
         SetMembership(sutProvider, organizationId, userId,
             new CurrentContextOrganization { Id = organizationId, Type = OrganizationUserType.Owner });
         SetAbility(sutProvider, organizationId, enabled: true, allowAdminAccessToAllCollectionItems: true);
-        sutProvider.GetDependency<ICipherRepository>().GetByIdAsync(deletedId).Returns((Cipher?)null);
+        if (deleted)
+        {
+            sutProvider.GetDependency<ICipherRepository>().GetByIdAsync(cipherId).Returns((Cipher?)null);
+        }
+        else
+        {
+            SetCipher(sutProvider, Guid.NewGuid(), cipherId);
+        }
 
-        Assert.True(await sutProvider.Sut.CanEditAllAsync(organizationId, [deletedId]));
+        Assert.True(await sutProvider.Sut.CanEditAllAsync(organizationId, [cipherId]));
 
         await sutProvider.GetDependency<ICipherLeaseGate>().DidNotReceiveWithAnyArgs()
             .EnsureCanMutateAsAdminAsync(default, default!);
