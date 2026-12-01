@@ -2426,6 +2426,65 @@ public class ProviderBillingServiceTests
     }
 
     [Theory, BitAutoData]
+    public async Task AddExistingOrganization_StampsAddedToProviderMetadata_BeforeStripeCancel(
+        Provider provider,
+        Organization organization,
+        string key,
+        SutProvider<ProviderBillingService> sutProvider)
+    {
+        // Arrange
+        provider.Type = ProviderType.Msp;
+        organization.GatewaySubscriptionId = "sub_org_msp";
+        ArrangeAddExistingOrganizationHappyPath(sutProvider, provider, organization);
+
+        var stripeAdapter = sutProvider.GetDependency<IStripeAdapter>();
+        var orgSubscriptionId = organization.GatewaySubscriptionId;
+
+        // Act
+        await sutProvider.Sut.AddExistingOrganization(provider, organization, key);
+
+        // Assert
+        Received.InOrder(() =>
+        {
+            stripeAdapter.UpdateSubscriptionAsync(orgSubscriptionId, Arg.Is<SubscriptionUpdateOptions>(options =>
+                options.CancelAtPeriodEnd == false &&
+                options.Metadata[StripeConstants.MetadataKeys.AddedToProviderId] == provider.Id.ToString()));
+            stripeAdapter.CancelSubscriptionAsync(orgSubscriptionId, Arg.Any<SubscriptionCancelOptions>());
+        });
+    }
+
+    [Theory, BitAutoData]
+    public async Task AddExistingOrganization_StripeCancelFails_ClearsAddedToProviderMetadata(
+        Provider provider,
+        Organization organization,
+        string key,
+        SutProvider<ProviderBillingService> sutProvider)
+    {
+        // Arrange
+        provider.Type = ProviderType.Msp;
+        organization.GatewaySubscriptionId = "sub_org_msp";
+        ArrangeAddExistingOrganizationHappyPath(sutProvider, provider, organization);
+
+        var stripeAdapter = sutProvider.GetDependency<IStripeAdapter>();
+        var orgSubscriptionId = organization.GatewaySubscriptionId;
+        stripeAdapter
+            .CancelSubscriptionAsync(orgSubscriptionId, Arg.Any<SubscriptionCancelOptions>())
+            .ThrowsAsync(new StripeException());
+
+        // Act
+        await Assert.ThrowsAsync<StripeException>(() =>
+            sutProvider.Sut.AddExistingOrganization(provider, organization, key));
+
+        // Assert
+        await stripeAdapter.Received(1).UpdateSubscriptionAsync(orgSubscriptionId,
+            Arg.Is<SubscriptionUpdateOptions>(options =>
+                options.Metadata != null &&
+                options.Metadata[StripeConstants.MetadataKeys.AddedToProviderId] == string.Empty));
+        await sutProvider.GetDependency<IProviderOrganizationRepository>()
+            .DidNotReceiveWithAnyArgs().CreateAsync(default!);
+    }
+
+    [Theory, BitAutoData]
     public async Task AddExistingOrganization_DelegatesCohortCleanupToRelease_AfterStripeCancel(
         Provider provider,
         Organization organization,

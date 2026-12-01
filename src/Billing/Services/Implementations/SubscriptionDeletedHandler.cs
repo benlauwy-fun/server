@@ -64,9 +64,6 @@ public class SubscriptionDeletedHandler : ISubscriptionDeletedHandler
         var (organizationId, userId, providerId) = _stripeEventUtilityService.GetIdsFromMetadata(subscription.Metadata);
         var subCanceled = subscription.Status == StripeSubscriptionStatus.Canceled;
 
-        const string providerMigrationCancellationComment = "Cancelled as part of provider migration to Consolidated Billing";
-        const string addedToProviderCancellationComment = "Organization was added to Provider";
-
         if (!subCanceled)
         {
             return;
@@ -82,9 +79,7 @@ public class SubscriptionDeletedHandler : ISubscriptionDeletedHandler
 
         if (organizationId.HasValue)
         {
-            if (!string.IsNullOrEmpty(subscription.CancellationDetails?.Comment) &&
-                (subscription.CancellationDetails.Comment == providerMigrationCancellationComment ||
-                 subscription.CancellationDetails.Comment.Contains(addedToProviderCancellationComment)))
+            if (WasCancelledForAddToProvider(subscription))
             {
                 return;
             }
@@ -112,6 +107,16 @@ public class SubscriptionDeletedHandler : ISubscriptionDeletedHandler
             }
         }
     }
+
+    /// <summary>
+    /// True when <c>ProviderBillingService.AddExistingOrganization</c> stamped the subscription before cancelling it.
+    /// Only server code writes this metadata key; the cancellation comment is not trusted because subscribers
+    /// can write it through the cancellation survey.
+    /// </summary>
+    private static bool WasCancelledForAddToProvider(Subscription subscription) =>
+        subscription.Metadata != null &&
+        subscription.Metadata.TryGetValue(MetadataKeys.AddedToProviderId, out var providerId) &&
+        Guid.TryParse(providerId, out _);
 
     private static bool CameFromUnpaidLifecycle(Subscription subscription) =>
         subscription.Metadata != null &&

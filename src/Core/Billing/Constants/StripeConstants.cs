@@ -106,6 +106,7 @@ public static class StripeConstants
 
     public static class MetadataKeys
     {
+        public const string AddedToProviderId = "added_to_provider_id";
         public const string AnnualUpgrade = "annual_upgrade";
         public const string BraintreeCustomerId = "btCustomerId";
         public const string BraintreeTransactionId = "btTransactionId";
