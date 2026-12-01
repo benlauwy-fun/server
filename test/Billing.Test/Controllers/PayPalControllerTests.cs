@@ -1,6 +1,7 @@
 ﻿using System.Globalization;
 using System.Text;
 using Bit.Billing.Controllers;
+using Bit.Billing.Services;
 using Bit.Billing.Test.Utilities;
 using Bit.Core.AdminConsole.Entities;
 using Bit.Core.AdminConsole.Repositories;
@@ -34,8 +35,16 @@ public class PayPalControllerTests(ITestOutputHelper testOutputHelper)
     private readonly IUserRepository _userRepository = Substitute.For<IUserRepository>();
     private readonly IProviderRepository _providerRepository = Substitute.For<IProviderRepository>();
     private readonly IPremiumUserBillingService _premiumUserBillingService = Substitute.For<IPremiumUserBillingService>();
+    private readonly IPayPalIPNClient _payPalIPNClient = CreateVerifyingIPNClient();
 
     private const string _defaultWebhookKey = "webhook-key";
+
+    private static IPayPalIPNClient CreateVerifyingIPNClient()
+    {
+        var client = Substitute.For<IPayPalIPNClient>();
+        client.VerifyIPN(Arg.Any<string>(), Arg.Any<string>()).Returns(true);
+        return client;
+    }
 
     [Fact]
     public async Task PostIpn_NullKey_BadRequest()
@@ -108,6 +117,38 @@ public class PayPalControllerTests(ITestOutputHelper testOutputHelper)
         HasStatusCode(result, 400);
 
         LoggedError(logger, "PayPal IPN (2PK15573S8089712Y): 'custom' did not contain a User ID or Organization ID or provider ID");
+    }
+
+    [Fact]
+    public async Task PostIpn_Completed_VerificationFails_BadRequest()
+    {
+        var logger = testOutputHelper.BuildLoggerFor<PayPalController>();
+
+        _billingSettings.Value.Returns(new BillingSettings
+        {
+            PayPal =
+            {
+                WebhookKey = _defaultWebhookKey,
+                BusinessId = "NHDYKLQ3L4LWL"
+            }
+        });
+
+        var ipnBody = await PayPalTestIPN.GetAsync(IPNBody.SuccessfulPaymentForOrganizationCredit);
+
+        _payPalIPNClient.VerifyIPN("2PK15573S8089712Y", ipnBody).Returns(false);
+
+        var controller = ConfigureControllerContextWith(logger, _defaultWebhookKey, ipnBody);
+
+        var result = await controller.PostIpn();
+
+        HasStatusCode(result, 400);
+
+        LoggedError(logger, "PayPal IPN (2PK15573S8089712Y): Verification with PayPal failed");
+
+        await _transactionRepository.DidNotReceiveWithAnyArgs().CreateAsync(default!);
+        await _transactionRepository.DidNotReceiveWithAnyArgs().ReplaceAsync(default!);
+        await _paymentService.DidNotReceiveWithAnyArgs().CreditAccountAsync(default!, default);
+        await _premiumUserBillingService.DidNotReceiveWithAnyArgs().Credit(default!, default);
     }
 
     [Fact]
@@ -519,7 +560,8 @@ public class PayPalControllerTests(ITestOutputHelper testOutputHelper)
             _transactionRepository,
             _userRepository,
             _providerRepository,
-            _premiumUserBillingService);
+            _premiumUserBillingService,
+            _payPalIPNClient);
 
         var httpContext = new DefaultHttpContext();
 

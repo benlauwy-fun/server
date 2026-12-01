@@ -39,6 +39,12 @@ public class Startup
         var globalSettings = services.AddGlobalSettingsServices(Configuration, Environment);
         services.Configure<BillingSettings>(Configuration.GetSection("BillingSettings"));
         var billingSettings = Configuration.GetSection("BillingSettings").Get<BillingSettings>();
+        var payPalWebhookKey = billingSettings?.PayPal?.WebhookKey;
+        if (string.IsNullOrWhiteSpace(payPalWebhookKey) || payPalWebhookKey == "SECRET")
+        {
+            throw new InvalidOperationException(
+                "BillingSettings:PayPal:WebhookKey must be set to a non-placeholder value.");
+        }
 
         // Stripe Billing
         StripeConfiguration.ApiKey = globalSettings.Stripe.ApiKey;

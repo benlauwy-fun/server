@@ -46,6 +46,7 @@ public sealed class BillingApplicationFactory : IAsyncDisposable
                 {
                     ["BillingSettings:StripeWebhookKey"] = WebhookKey,
                     ["BillingSettings:StripeWebhookSecret20260624Dahlia"] = WebhookSecret,
+                    ["BillingSettings:PayPal:WebhookKey"] = "test-paypal-webhook-key",
                     // Force the EF branch of AddDatabaseRepositories so it doesn't fall through to
                     // Dapper (which would talk to the user-secret's real SqlServer instead of the
                     // SQLite-backed DbContext the ITestDatabase registers).
