@@ -211,7 +211,7 @@ public class ValidateSponsorshipCommandTests : CancelSponsorshipCommandTestsBase
         SutProvider<ValidateSponsorshipCommand> sutProvider)
     {
         sponsoringOrg.PlanType = planType;
-        sponsoringOrg.Enabled = true;
+        sponsoringOrg.Enabled = false;
         sponsoringOrg.ExpirationDate = DateTime.UtcNow.AddDays(-1);
         existingSponsorship.SponsoringOrganizationId = sponsoringOrg.Id;
         existingSponsorship.IsAdminInitiated = false;
