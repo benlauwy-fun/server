@@ -4,6 +4,7 @@ using Bit.Api.AdminConsole.Models.Response.Organizations;
 using Bit.Api.IntegrationTest.Auth.Helpers;
 using Bit.Api.IntegrationTest.Factories;
 using Bit.Api.IntegrationTest.Helpers;
+using Bit.Api.KeyManagement.Models.Requests;
 using Bit.Core;
 using Bit.Core.AdminConsole.Entities;
 using Bit.Core.AdminConsole.Enums;
@@ -570,6 +571,53 @@ public class OrganizationUsersControllerAcceptInviteLinkTests : IClassFixture<Ap
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var organizationUser = await AssertAcceptedMemberAsync(joinerEmail);
         Assert.Equal(resetPasswordKey, organizationUser.ResetPasswordKey);
+    }
+
+    // Regenerating keys must not erase a revocation, otherwise a revoked member could rejoin through the
+    // invite link.
+    [Fact]
+    public async Task AcceptInviteLink_WhenRevokedJoinerRegeneratedKeys_IsRejected()
+    {
+        var created = await CreateInviteLinkAsync();
+        var (joinerEmail, joinerClient) = await RegisterAndLoginJoinerAsync();
+
+        var userRepository = _factory.GetService<IUserRepository>();
+        var organizationUserRepository = _factory.GetService<IOrganizationUserRepository>();
+        var joiner = await userRepository.GetByEmailAsync(joinerEmail);
+        Assert.NotNull(joiner);
+        var revokedOrganizationUser = await organizationUserRepository.CreateAsync(new OrganizationUser
+        {
+            OrganizationId = _organization.Id,
+            UserId = joiner.Id,
+            Key = "org-key",
+            Status = OrganizationUserStatusType.Revoked,
+            StatusNew = OrganizationUserStatusTypeNew.Confirmed,
+            RevocationReason = RevocationReason.Manual,
+            Type = OrganizationUserType.User,
+        });
+
+        var regenerateResponse = await joinerClient.PostAsJsonAsync("/accounts/key-management/regenerate-keys",
+            new KeyRegenerationRequestModel
+            {
+                UserPublicKey = "new-public-key",
+                UserKeyEncryptedUserPrivateKey =
+                    "2.AOs41Hd8OQiCPXjyJKCiDA==|O6OHgt2U2hJGBSNGnimJmg==|iD33s8B69C8JhYYhSa4V1tArjvLr8eEaGqOV7BRo5Jk=",
+            });
+        regenerateResponse.EnsureSuccessStatusCode();
+
+        var organizationUser = await organizationUserRepository.GetByIdAsync(revokedOrganizationUser.Id);
+        Assert.NotNull(organizationUser);
+        Assert.Equal(OrganizationUserStatusType.Revoked, organizationUser.Status);
+        Assert.Null(organizationUser.Key);
+        Assert.Equal(OrganizationUserStatusType.Accepted, organizationUser.GetPriorActiveOrganizationUserStatusType());
+
+        var response = await AcceptAsync(joinerClient, created);
+
+        await ValidationProblemAssertions.AssertValidationProblemAsync(
+            response, HttpStatusCode.BadRequest, "code", "organization_access_revoked");
+        var organizationUserAfterAccept = await organizationUserRepository.GetByIdAsync(revokedOrganizationUser.Id);
+        Assert.NotNull(organizationUserAfterAccept);
+        Assert.Equal(OrganizationUserStatusType.Revoked, organizationUserAfterAccept.Status);
     }
 
     private static Task<HttpResponseMessage> AcceptAsync(HttpClient client, OrganizationInviteLinkResponseModel created) =>

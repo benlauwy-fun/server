@@ -1181,20 +1181,22 @@ public class OrganizationUserRepository : Repository<Core.Entities.OrganizationU
     }
 
     /// <inheritdoc />
-    public DatabaseTransactionAction DeleteManyByIds(IEnumerable<Guid> ids)
+    public DatabaseTransactionAction ClearKeyOfRevokedById(Guid id, DateTime revisionDate)
     {
         return async (connection, transaction) =>
         {
-            var idsList = ids.ToList();
-            if (idsList.Count == 0)
-            {
-                return;
-            }
-
             using var scope = ServiceScopeFactory.CreateScope();
             var dbContext = GetTransactionalDatabaseContext(scope, connection, transaction);
 
-            await DeleteManyOrganizationUsersAndRelatedDataAsync(dbContext, idsList);
+            await dbContext.OrganizationUsers
+                .Where(ou => ou.Id == id && ou.Status == OrganizationUserStatusType.Revoked)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(ou => ou.Key, (string?)null)
+                    .SetProperty(ou => ou.StatusNew, ou =>
+                        ou.StatusNew == null || ou.StatusNew == OrganizationUserStatusTypeNew.Confirmed
+                            ? OrganizationUserStatusTypeNew.Accepted
+                            : ou.StatusNew)
+                    .SetProperty(ou => ou.RevisionDate, revisionDate));
         };
     }
 

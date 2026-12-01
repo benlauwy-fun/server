@@ -113,7 +113,7 @@ public class UserAsymmetricKeysRepositoryTests
     }
 
     [Theory, DatabaseData]
-    public async Task RegenerateUserAsymmetricKeysAsync_WithRemoveDelegate_DeletesOrgUser(
+    public async Task RegenerateUserAsymmetricKeysAsync_WithClearRevokedKeyDelegate_KeepsRevokedOrgUser(
         IUserRepository userRepository,
         IUserAsymmetricKeysRepository userAsymmetricKeysRepository,
         IOrganizationUserRepository organizationUserRepository,
@@ -122,6 +122,8 @@ public class UserAsymmetricKeysRepositoryTests
         var user = await userRepository.CreateTestUserAsync();
         var org = await organizationRepository.CreateTestOrganizationAsync();
         var orgUser = await organizationUserRepository.CreateRevokedTestOrganizationUserAsync(org, user);
+        orgUser.Key = "old-org-key";
+        await organizationUserRepository.ReplaceAsync(orgUser);
 
         var newKeys = new UserAsymmetricKeys
         {
@@ -132,13 +134,15 @@ public class UserAsymmetricKeysRepositoryTests
 
         var updateActions = new[]
         {
-            organizationUserRepository.DeleteManyByIds([orgUser.Id])
+            organizationUserRepository.ClearKeyOfRevokedById(orgUser.Id, DateTime.UtcNow)
         };
 
         await userAsymmetricKeysRepository.RegenerateUserAsymmetricKeysAsync(newKeys, updateActions);
 
-        var deletedOrgUser = await organizationUserRepository.GetByIdAsync(orgUser.Id);
-        Assert.Null(deletedOrgUser);
+        var revokedOrgUser = await organizationUserRepository.GetByIdAsync(orgUser.Id);
+        Assert.NotNull(revokedOrgUser);
+        Assert.Equal(OrganizationUserStatusType.Revoked, revokedOrgUser.Status);
+        Assert.Null(revokedOrgUser.Key);
     }
 
     [Theory, DatabaseData]
@@ -187,7 +191,7 @@ public class UserAsymmetricKeysRepositoryTests
                 ea.Id, EmergencyAccessStatusType.Accepted, null, DateTime.UtcNow),
             organizationUserRepository.UpdateStatusAndKeyById(
                 confirmedOrgUser.Id, OrganizationUserStatusType.Accepted, null, DateTime.UtcNow),
-            organizationUserRepository.DeleteManyByIds([revokedOrgUser.Id]),
+            organizationUserRepository.ClearKeyOfRevokedById(revokedOrgUser.Id, DateTime.UtcNow),
         };
 
         await userAsymmetricKeysRepository.RegenerateUserAsymmetricKeysAsync(newKeys, updateActions);
@@ -208,7 +212,9 @@ public class UserAsymmetricKeysRepositoryTests
         Assert.Equal(OrganizationUserStatusType.Accepted, updatedConfirmedOrgUser.Status);
         Assert.Null(updatedConfirmedOrgUser.Key);
 
-        var deletedOrgUser = await organizationUserRepository.GetByIdAsync(revokedOrgUser.Id);
-        Assert.Null(deletedOrgUser);
+        var updatedRevokedOrgUser = await organizationUserRepository.GetByIdAsync(revokedOrgUser.Id);
+        Assert.NotNull(updatedRevokedOrgUser);
+        Assert.Equal(OrganizationUserStatusType.Revoked, updatedRevokedOrgUser.Status);
+        Assert.Null(updatedRevokedOrgUser.Key);
     }
 }

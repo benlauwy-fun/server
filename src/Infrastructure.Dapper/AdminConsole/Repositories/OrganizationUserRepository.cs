@@ -849,19 +849,17 @@ public class OrganizationUserRepository : Repository<OrganizationUser, Guid>, IO
     }
 
     /// <inheritdoc />
-    public DatabaseTransactionAction DeleteManyByIds(IEnumerable<Guid> ids)
+    public DatabaseTransactionAction ClearKeyOfRevokedById(Guid id, DateTime revisionDate)
     {
         return async (connection, transaction) =>
         {
-            var idsList = ids.ToList();
-            if (idsList.Count == 0)
-            {
-                return;
-            }
-
             await connection.ExecuteAsync(
-                "[dbo].[OrganizationUser_DeleteByIds]",
-                new { Ids = idsList.ToGuidIdArrayTVP() },
+                "[dbo].[OrganizationUser_ClearKeyOfRevokedById]",
+                new
+                {
+                    Id = id,
+                    RevisionDate = revisionDate
+                },
                 transaction: transaction,
                 commandType: CommandType.StoredProcedure);
         };

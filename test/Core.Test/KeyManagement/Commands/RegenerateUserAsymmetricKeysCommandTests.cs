@@ -68,7 +68,7 @@ public class RegenerateUserAsymmetricKeysCommandTests
                 Arg.Any<string?>(), Arg.Any<DateTime>());
         sutProvider.GetDependency<IOrganizationUserRepository>()
             .DidNotReceiveWithAnyArgs()
-            .DeleteManyByIds(Arg.Any<IEnumerable<Guid>>());
+            .ClearKeyOfRevokedById(Arg.Any<Guid>(), Arg.Any<DateTime>());
     }
 
     [Theory]
@@ -148,7 +148,7 @@ public class RegenerateUserAsymmetricKeysCommandTests
                 Arg.Any<string?>(), Arg.Any<DateTime>());
         sutProvider.GetDependency<IOrganizationUserRepository>()
             .DidNotReceiveWithAnyArgs()
-            .DeleteManyByIds(Arg.Any<IEnumerable<Guid>>());
+            .ClearKeyOfRevokedById(Arg.Any<Guid>(), Arg.Any<DateTime>());
         await sutProvider.GetDependency<IUserAsymmetricKeysRepository>()
             .Received(1)
             .RegenerateUserAsymmetricKeysAsync(
@@ -192,7 +192,7 @@ public class RegenerateUserAsymmetricKeysCommandTests
                 Arg.Any<string?>(), Arg.Any<DateTime>());
         sutProvider.GetDependency<IOrganizationUserRepository>()
             .DidNotReceiveWithAnyArgs()
-            .DeleteManyByIds(Arg.Any<IEnumerable<Guid>>());
+            .ClearKeyOfRevokedById(Arg.Any<Guid>(), Arg.Any<DateTime>());
         await sutProvider.GetDependency<IMailService>()
             .DidNotReceiveWithAnyArgs()
             .SendEmergencyAccessAcceptedEmailAsync(Arg.Any<string>(), Arg.Any<string>());
@@ -229,7 +229,7 @@ public class RegenerateUserAsymmetricKeysCommandTests
         }
         sutProvider.GetDependency<IOrganizationUserRepository>()
             .DidNotReceiveWithAnyArgs()
-            .DeleteManyByIds(Arg.Any<IEnumerable<Guid>>());
+            .ClearKeyOfRevokedById(Arg.Any<Guid>(), Arg.Any<DateTime>());
         await sutProvider.GetDependency<IUserAsymmetricKeysRepository>()
             .Received(1)
             .RegenerateUserAsymmetricKeysAsync(
@@ -242,7 +242,7 @@ public class RegenerateUserAsymmetricKeysCommandTests
 
     [Theory]
     [BitAutoData]
-    public async Task RegenerateKeysAsync_OrgUserRevoked_DeletedAndEventLogged(
+    public async Task RegenerateKeysAsync_OrgUserRevoked_KeptRevokedWithKeyCleared(
         SutProvider<RegenerateUserAsymmetricKeysCommand> sutProvider,
         UserAsymmetricKeys userAsymmetricKeys,
         ICollection<OrganizationUser> usersOrganizationAccounts)
@@ -252,8 +252,10 @@ public class RegenerateUserAsymmetricKeysCommandTests
             OrganizationUserStatusType.Revoked, usersOrganizationAccounts);
         var designatedEmergencyAccess = new List<EmergencyAccessDetails>();
 
+        var beforeRevision = DateTime.UtcNow;
         await sutProvider.Sut.RegenerateKeysAsync(userAsymmetricKeys,
             usersOrganizationAccounts, designatedEmergencyAccess);
+        var afterRevision = DateTime.UtcNow;
 
         sutProvider.GetDependency<IEmergencyAccessRepository>()
             .DidNotReceiveWithAnyArgs()
@@ -263,22 +265,24 @@ public class RegenerateUserAsymmetricKeysCommandTests
             .DidNotReceiveWithAnyArgs()
             .UpdateStatusAndKeyById(Arg.Any<Guid>(), Arg.Any<OrganizationUserStatusType>(),
                 Arg.Any<string?>(), Arg.Any<DateTime>());
-        sutProvider.GetDependency<IOrganizationUserRepository>()
-            .Received(1)
-            .DeleteManyByIds(Arg.Is<IEnumerable<Guid>>(ids =>
-                ids.OrderBy(id => id).SequenceEqual(
-                    usersOrganizationAccounts.Select(ou => ou.Id).OrderBy(id => id))));
+        foreach (var orgUser in usersOrganizationAccounts)
+        {
+            sutProvider.GetDependency<IOrganizationUserRepository>()
+                .Received(1)
+                .ClearKeyOfRevokedById(Arg.Is(orgUser.Id),
+                    Arg.Is<DateTime>(date => date >= beforeRevision && date <= afterRevision));
+        }
         await sutProvider.GetDependency<IUserAsymmetricKeysRepository>()
             .Received(1)
             .RegenerateUserAsymmetricKeysAsync(
                 Arg.Is(userAsymmetricKeys),
-                Arg.Is<IEnumerable<DatabaseTransactionAction>>(actions => actions.Count() == 1));
+                Arg.Is<IEnumerable<DatabaseTransactionAction>>(actions => actions.Count() == usersOrganizationAccounts.Count));
         await sutProvider.GetDependency<IPushNotificationService>()
             .Received(1)
             .PushAsync(Arg.Is<PushNotification<UserPushNotification>>(n => n.Type == PushType.SyncSettings && n.TargetId == userAsymmetricKeys.UserId));
         await sutProvider.GetDependency<IEventService>()
-            .Received(usersOrganizationAccounts.Count)
-            .LogOrganizationUserEventAsync(Arg.Any<OrganizationUser>(), Arg.Is(EventType.OrganizationUser_Left));
+            .DidNotReceiveWithAnyArgs()
+            .LogOrganizationUserEventAsync(Arg.Any<OrganizationUser>(), Arg.Any<EventType>());
     }
 
     [Theory]
@@ -308,7 +312,7 @@ public class RegenerateUserAsymmetricKeysCommandTests
                 Arg.Any<string?>(), Arg.Any<DateTime>());
         sutProvider.GetDependency<IOrganizationUserRepository>()
             .DidNotReceiveWithAnyArgs()
-            .DeleteManyByIds(Arg.Any<IEnumerable<Guid>>());
+            .ClearKeyOfRevokedById(Arg.Any<Guid>(), Arg.Any<DateTime>());
         await sutProvider.GetDependency<IEventService>()
             .DidNotReceiveWithAnyArgs()
             .LogOrganizationUserEventAsync(Arg.Any<OrganizationUser>(), Arg.Any<EventType>());

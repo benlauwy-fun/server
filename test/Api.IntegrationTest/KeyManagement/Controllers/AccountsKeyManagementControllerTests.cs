@@ -8,6 +8,7 @@ using Bit.Api.KeyManagement.Models.Responses;
 using Bit.Api.Tools.Models.Request;
 using Bit.Api.Vault.Models.Request;
 using Bit.Core.AdminConsole.Entities;
+using Bit.Core.AdminConsole.Enums;
 using Bit.Core.Auth.Entities;
 using Bit.Core.Auth.Enums;
 using Bit.Core.Auth.Models.Api.Request.Accounts;
@@ -162,18 +163,24 @@ public class AccountsKeyManagementControllerTests : IClassFixture<ApiApplication
 
     [Theory]
     [BitAutoData]
-    public async Task RegenerateKeysAsync_WithRevokedOrgUser_DeletesOrgUser(
+    public async Task RegenerateKeysAsync_WithRevokedOrgUser_KeepsRevokedAndClearsKey(
         KeyRegenerationRequestModel request)
     {
         var orgUser = await CreateOrganizationUserAsync(OrganizationUserStatusType.Revoked);
+        orgUser.Key = _mockEncryptedString;
+        orgUser.StatusNew = OrganizationUserStatusTypeNew.Confirmed;
+        await _organizationUserRepository.ReplaceAsync(orgUser);
         await _loginHelper.LoginAsync(_ownerEmail);
         request.UserKeyEncryptedUserPrivateKey = _mockEncryptedString;
 
         var response = await _client.PostAsJsonAsync("/accounts/key-management/regenerate-keys", request);
         response.EnsureSuccessStatusCode();
 
-        var deletedOrgUser = await _organizationUserRepository.GetByIdAsync(orgUser.Id);
-        Assert.Null(deletedOrgUser);
+        var revokedOrgUser = await _organizationUserRepository.GetByIdAsync(orgUser.Id);
+        Assert.NotNull(revokedOrgUser);
+        Assert.Equal(OrganizationUserStatusType.Revoked, revokedOrgUser.Status);
+        Assert.Null(revokedOrgUser.Key);
+        Assert.Equal(OrganizationUserStatusTypeNew.Accepted, revokedOrgUser.StatusNew);
     }
 
     [Theory]
